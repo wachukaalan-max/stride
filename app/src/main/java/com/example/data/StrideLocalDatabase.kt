@@ -167,6 +167,9 @@ interface StrideLocalDao {
     @Query("SELECT * FROM local_budgets WHERE userId = :userId")
     fun observeBudgets(userId: String): Flow<List<LocalBudgetEntity>>
 
+    @Query("SELECT * FROM local_budgets WHERE id = :id AND userId = :userId LIMIT 1")
+    suspend fun getBudgetById(id: String, userId: String): LocalBudgetEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertBudget(item: LocalBudgetEntity)
 
@@ -179,6 +182,9 @@ interface StrideLocalDao {
     @Query("SELECT * FROM local_goals WHERE userId = :userId")
     fun observeGoals(userId: String): Flow<List<LocalGoalEntity>>
 
+    @Query("SELECT * FROM local_goals WHERE id = :id AND userId = :userId LIMIT 1")
+    suspend fun getGoalById(id: String, userId: String): LocalGoalEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertGoal(goal: LocalGoalEntity)
 
@@ -187,6 +193,9 @@ interface StrideLocalDao {
 
     @Query("SELECT * FROM local_habits WHERE userId = :userId")
     fun observeHabits(userId: String): Flow<List<LocalHabitEntity>>
+
+    @Query("SELECT * FROM local_habits WHERE id = :id AND userId = :userId LIMIT 1")
+    suspend fun getHabitById(id: String, userId: String): LocalHabitEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertHabit(habit: LocalHabitEntity)

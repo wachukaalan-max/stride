@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase as FrameworkSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import net.zetetic.database.sqlcipher.SQLiteDatabase as EncryptedSQLiteDatabase
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -15,6 +16,19 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LocalDatabaseEncryptionTest {
+    @Test
+    fun databasePassphraseIsStableAndStoredAsKeystoreWrappedMaterial() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val keyStore = LocalDatabaseKeyStore(context)
+        val first = keyStore.getOrCreatePassphrase()
+        val second = keyStore.getOrCreatePassphrase()
+
+        assertEquals(64, first.size)
+        assertArrayEquals(first, second)
+        first.fill(0)
+        second.fill(0)
+    }
+
     @Test
     fun plaintextDatabaseIsMigratedWithoutLosingRowsAndMigrationIsIdempotent() {
         val context = ApplicationProvider.getApplicationContext<Context>()

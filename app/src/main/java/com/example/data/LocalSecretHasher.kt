@@ -26,7 +26,7 @@ internal object LocalSecretHasher {
         } finally {
             spec.clearPassword()
         }
-        return "pbkdf2${algorithm.removePrefix("PBKDF2WithHmac").lowercase()}${ITERATIONS}${Base64.getEncoder().encodeToString(derived)}"
+        return "pbkdf2${algorithm.removePrefix("PBKDF2WithHmac").lowercase()}\${ITERATIONS}\${Base64.getEncoder().encodeToString(derived)}"
             .also { derived.fill(0) }
     }
 

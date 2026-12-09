@@ -11,6 +11,7 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import kotlinx.coroutines.flow.Flow
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Entity(tableName = "local_profiles")
 data class LocalProfileEntity(
@@ -272,13 +273,28 @@ abstract class StrideLocalDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: StrideLocalDatabase? = null
 
+        private const val DATABASE_NAME = "stride_local_vault.db"
+
         fun getInstance(context: Context): StrideLocalDatabase {
             return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    StrideLocalDatabase::class.java,
-                    "stride_local_vault.db"
-                ).build().also { INSTANCE = it }
+                INSTANCE ?: run {
+                    val appContext = context.applicationContext
+                    val passphrase = LocalDatabaseKeyStore(appContext).getOrCreatePassphrase()
+                    try {
+                        LocalDatabaseEncryption.prepare(appContext, passphrase)
+                        val factory = SupportOpenHelperFactory(passphrase.copyOf())
+                        Room.databaseBuilder(
+                            appContext,
+                            StrideLocalDatabase::class.java,
+                            DATABASE_NAME
+                        )
+                            .openHelperFactory(factory)
+                            .build()
+                            .also { INSTANCE = it }
+                    } finally {
+                        passphrase.fill(0)
+                    }
+                }
             }
         }
     }

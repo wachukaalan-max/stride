@@ -32,11 +32,13 @@ internal class LocalDatabaseKeyStore(context: Context) {
             }
             val key = loadWrappingKey(createIfMissing = false)
                 ?: error("Local database wrapping key is unavailable.")
-            return decrypt(
+            val rawKey = decrypt(
                 key,
                 Base64.decode(iv, Base64.NO_WRAP),
                 Base64.decode(wrapped, Base64.NO_WRAP)
-            ).also { require(it.size == PASSPHRASE_BYTES) { "Invalid local database key." } }
+            )
+            require(rawKey.size == PASSPHRASE_BYTES) { "Invalid local database key." }
+            return toHex(rawKey).toByteArray(Charsets.UTF_8).also { rawKey.fill(0) }
         }
 
         check(!hasExistingDatabaseKeyAlias()) {
@@ -55,9 +57,12 @@ internal class LocalDatabaseKeyStore(context: Context) {
             .commit()
         if (!saved) {
             passphrase.fill(0)
+            runCatching {
+                KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.deleteEntry(KEY_ALIAS)
+            }
             error("Unable to persist local database key metadata.")
         }
-        return passphrase
+        return toHex(passphrase).toByteArray(Charsets.UTF_8).also { passphrase.fill(0) }
     }
 
     private fun loadWrappingKey(createIfMissing: Boolean): SecretKey? {
@@ -83,6 +88,16 @@ internal class LocalDatabaseKeyStore(context: Context) {
     private fun hasExistingDatabaseKeyAlias(): Boolean {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         return keyStore.containsAlias(KEY_ALIAS)
+    }
+
+    private fun toHex(bytes: ByteArray): String {
+        val digits = "0123456789abcdef"
+        val result = StringBuilder(bytes.size * 2)
+        for (byte in bytes) {
+            val value = byte.toInt() and 0xff
+            result.append(digits[value ushr 4]).append(digits[value and 0x0f])
+        }
+        return result.toString()
     }
 
     private fun decrypt(key: SecretKey, iv: ByteArray, ciphertext: ByteArray): ByteArray {

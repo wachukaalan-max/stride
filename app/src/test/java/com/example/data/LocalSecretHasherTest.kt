@@ -2,8 +2,11 @@ package com.example.data
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import org.junit.Test
 
+@RunWith(RobolectricTestRunner::class)
 class LocalSecretHasherTest {
     private val salt = "AAECAwQFBgcICQoLDA0ODw=="
 

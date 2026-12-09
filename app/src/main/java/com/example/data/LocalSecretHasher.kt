@@ -26,7 +26,7 @@ internal object LocalSecretHasher {
         } finally {
             spec.clearPassword()
         }
-        return "pbkdf2${algorithm.removePrefix("PBKDF2WithHmac").lowercase()}\${ITERATIONS}\${Base64.getEncoder().encodeToString(derived)}"
+        return "pbkdf2${algorithm.removePrefix("PBKDF2WithHmac").lowercase()}:${ITERATIONS}:${Base64.getEncoder().encodeToString(derived)}"
             .also { derived.fill(0) }
     }
 
@@ -39,7 +39,7 @@ internal object LocalSecretHasher {
             )
         }
 
-        val parts = stored.split('$', limit = 3)
+        val parts = stored.split(':', limit = 3)
         if (parts.size != 3) return false
         val algorithm = when (parts[0]) {
             "pbkdf2sha256" -> PBKDF2_SHA256

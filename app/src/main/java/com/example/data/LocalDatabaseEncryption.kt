@@ -33,7 +33,10 @@ internal object LocalDatabaseEncryption {
         }
 
         if (!database.exists()) {
-            temporary.delete()
+            check(temporary.delete() || !temporary.exists()) {
+                "Unable to clear an incomplete encrypted migration file."
+            }
+            removeDatabaseSidecars(temporary)
             return
         }
 
@@ -59,23 +62,27 @@ internal object LocalDatabaseEncryption {
         check(temporary.delete() || !temporary.exists()) {
             "Unable to clear a previous incomplete database migration."
         }
+        removeDatabaseSidecars(temporary)
 
         exportPlaintextDatabase(database, temporary, passphrase)
 
-        check(isHealthyEncryptedDatabase(temporary, passphrase)) {
+        if (!isHealthyEncryptedDatabase(temporary, passphrase)) {
             temporary.delete()
-            "Encrypted database failed its integrity check; the original data was preserved."
+            removeDatabaseSidecars(temporary)
+            error("Encrypted database failed its integrity check; the original data was preserved.")
         }
 
-        check(database.renameTo(backup)) {
+        if (!database.renameTo(backup)) {
             temporary.delete()
-            "Unable to preserve the original database before installing the encrypted copy."
+            removeDatabaseSidecars(temporary)
+            error("Unable to preserve the original database before installing the encrypted copy.")
         }
         if (!temporary.renameTo(database)) {
             check(backup.renameTo(database)) {
                 "Unable to install the encrypted database and unable to restore the original database."
             }
             temporary.delete()
+            removeDatabaseSidecars(temporary)
             error("Unable to install the encrypted database; the original database was restored.")
         }
 
@@ -95,9 +102,12 @@ internal object LocalDatabaseEncryption {
     }
 
     private fun removeDatabaseSidecars(database: File) {
-        File(database.path + "-wal").delete()
-        File(database.path + "-shm").delete()
-        File(database.path + "-journal").delete()
+        listOf("-wal", "-shm", "-journal").forEach { suffix ->
+            val sidecar = File(database.path + suffix)
+            check(!sidecar.exists() || sidecar.delete()) {
+                "Unable to remove local database sidecar $suffix."
+            }
+        }
     }
 
     private fun exportPlaintextDatabase(sourceFile: File, encryptedFile: File, passphrase: ByteArray) {

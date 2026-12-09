@@ -57,6 +57,7 @@ import com.example.viewmodel.StrideAiViewModel
 import com.example.viewmodel.StrideMainViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -137,17 +138,23 @@ private fun AuthenticatedStrideHost(
         uid,
         retryCounter.intValue
     ) {
-        value = runCatching {
-            withContext(Dispatchers.IO) {
-                if (isLocalVaultMode) {
-                    LocalStrideRepository(
-                        db = StrideLocalDatabase.getInstance(appContext),
-                        localUserId = uid
-                    )
-                } else {
-                    StrideFirestoreRepository(appContext)
+        value = try {
+            Result.success(
+                withContext(Dispatchers.IO) {
+                    if (isLocalVaultMode) {
+                        LocalStrideRepository(
+                            db = StrideLocalDatabase.getInstance(appContext),
+                            localUserId = uid
+                        )
+                    } else {
+                        StrideFirestoreRepository(appContext)
+                    }
                 }
-            }
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
         }
     }
 

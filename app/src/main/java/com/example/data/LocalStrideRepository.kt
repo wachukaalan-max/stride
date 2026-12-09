@@ -365,9 +365,11 @@ class LocalStrideRepository(
         val cleanCategory = category.trim().take(40)
         require(cleanCategory.isNotEmpty()) { "Category is required" }
         require(limitCents > 0L) { "Budget limit must be positive" }
+        val ownedBudgetId = existingBudgetId
+            ?.takeIf { it.isNotBlank() && dao.getBudgetById(it, localUserId) != null }
         dao.upsertBudget(
             LocalBudgetEntity(
-                id = existingBudgetId?.takeIf { it.isNotBlank() } ?: newId("bdg"),
+                id = ownedBudgetId ?: newId("bdg"),
                 userId = localUserId,
                 category = cleanCategory,
                 limitCents = limitCents
@@ -509,6 +511,7 @@ class LocalStrideRepository(
     }
 
     override suspend fun updateGoal(goal: LivingGoal): Result<Unit> = runCatching {
+        require(dao.getGoalById(goal.id, localUserId) != null) { "Goal not found for this user." }
         dao.upsertGoal(
             LocalGoalEntity(
                 id = goal.id,
@@ -551,11 +554,15 @@ class LocalStrideRepository(
     }
 
     override suspend fun toggleHabitForDate(habit: HabitItem, dateIso: String): Result<Unit> = runCatching {
-        val wasDone = dateIso in habit.completedDates
+        val ownedHabit = requireNotNull(dao.getHabitById(habit.id, localUserId)) {
+            "Habit not found for this user."
+        }
+        val existingDates = decodeStringList(ownedHabit.completedDatesJson)
+        val wasDone = dateIso in existingDates
         val updatedDates = if (wasDone) {
-            habit.completedDates.filterNot { it == dateIso }
+            existingDates.filterNot { it == dateIso }
         } else {
-            (habit.completedDates + dateIso).distinct().sorted().takeLast(90)
+            (existingDates + dateIso).distinct().sorted().takeLast(90)
         }
         val todayIso = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
         val updatedStreak = com.example.model.HabitAnalyticsCalculator.computeConsecutiveStreak(updatedDates, todayIso)
@@ -563,8 +570,8 @@ class LocalStrideRepository(
             LocalHabitEntity(
                 id = habit.id,
                 userId = localUserId,
-                title = habit.title,
-                routine = habit.routine,
+                title = ownedHabit.title,
+                routine = ownedHabit.routine,
                 streak = updatedStreak,
                 completedDatesJson = encodeStringList(updatedDates)
             )

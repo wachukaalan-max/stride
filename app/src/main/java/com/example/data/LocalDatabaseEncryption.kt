@@ -119,6 +119,11 @@ internal object LocalDatabaseEncryption {
                     "Unable to close the legacy database journal before encryption."
                 }
             }
+            source.rawQuery("PRAGMA integrity_check", null).use { cursor ->
+                check(cursor.moveToFirst() && cursor.getString(0) == "ok" && !cursor.moveToNext()) {
+                    "The existing local database failed its integrity check; original data was preserved."
+                }
+            }
             val schemaVersion = source.version
             val keyLiteral = passphrase.toString(Charsets.UTF_8).replace("'", "''")
             val escapedPath = encryptedFile.absolutePath.replace("'", "''")

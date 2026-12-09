@@ -45,6 +45,7 @@ internal object LocalDatabaseEncryption {
                 check(temporary.delete() || !temporary.exists()) {
                     "Unable to remove an incomplete encrypted migration file."
                 }
+                removeDatabaseSidecars(database)
                 return
             }
             if (backup.exists()) {
@@ -90,6 +91,10 @@ internal object LocalDatabaseEncryption {
         check(backup.delete()) {
             "The encrypted database is ready, but the temporary plaintext backup could not be removed."
         }
+        removeDatabaseSidecars(database)
+    }
+
+    private fun removeDatabaseSidecars(database: File) {
         File(database.path + "-wal").delete()
         File(database.path + "-shm").delete()
         File(database.path + "-journal").delete()
@@ -128,6 +133,13 @@ internal object LocalDatabaseEncryption {
             }
         } finally {
             source.close()
+        }
+        check(
+            !File(sourceFile.path + "-wal").exists() &&
+                !File(sourceFile.path + "-shm").exists() &&
+                !File(sourceFile.path + "-journal").exists()
+        ) {
+            "Legacy database journal files remain after checkpointing; refusing to swap database files."
         }
     }
 

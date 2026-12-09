@@ -40,7 +40,7 @@ internal class LocalDatabaseKeyStore(context: Context) {
                 Base64.decode(wrapped, Base64.NO_WRAP)
             )
             require(rawKey.size == PASSPHRASE_BYTES) { "Invalid local database key." }
-            return toHex(rawKey).toByteArray(Charsets.UTF_8).also { rawKey.fill(0) }
+            return toHexBytes(rawKey).also { rawKey.fill(0) }
         }
 
         if (hasExistingDatabaseKeyAlias()) {
@@ -68,7 +68,7 @@ internal class LocalDatabaseKeyStore(context: Context) {
             }
             error("Unable to persist local database key metadata.")
         }
-        return toHex(passphrase).toByteArray(Charsets.UTF_8).also { passphrase.fill(0) }
+        return toHexBytes(passphrase).also { passphrase.fill(0) }
     }
 
     private fun loadWrappingKey(createIfMissing: Boolean): SecretKey? {
@@ -106,14 +106,15 @@ internal class LocalDatabaseKeyStore(context: Context) {
             File(database.path + "-journal").exists()
     }
 
-    private fun toHex(bytes: ByteArray): String {
-        val digits = "0123456789abcdef"
-        val result = StringBuilder(bytes.size * 2)
-        for (byte in bytes) {
-            val value = byte.toInt() and 0xff
-            result.append(digits[value ushr 4]).append(digits[value and 0x0f])
+    private fun toHexBytes(bytes: ByteArray): ByteArray {
+        val digits = "0123456789abcdef".toByteArray(Charsets.US_ASCII)
+        val result = ByteArray(bytes.size * 2)
+        for (index in bytes.indices) {
+            val value = bytes[index].toInt() and 0xff
+            result[index * 2] = digits[value ushr 4]
+            result[index * 2 + 1] = digits[value and 0x0f]
         }
-        return result.toString()
+        return result
     }
 
     private fun decrypt(key: SecretKey, iv: ByteArray, ciphertext: ByteArray): ByteArray {

@@ -100,7 +100,10 @@ internal class LocalDatabaseKeyStore(context: Context) {
         val database = appContext.getDatabasePath(DATABASE_NAME)
         return database.exists() ||
             File(database.parentFile, "$DATABASE_NAME.plaintext-backup").exists() ||
-            File(database.parentFile, "$DATABASE_NAME.encrypted-tmp").exists()
+            File(database.parentFile, "$DATABASE_NAME.encrypted-tmp").exists() ||
+            File(database.path + "-wal").exists() ||
+            File(database.path + "-shm").exists() ||
+            File(database.path + "-journal").exists()
     }
 
     private fun toHex(bytes: ByteArray): String {

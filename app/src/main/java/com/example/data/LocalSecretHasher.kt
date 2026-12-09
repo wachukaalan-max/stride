@@ -1,7 +1,6 @@
 package com.example.data
 
 import java.security.MessageDigest
-import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
@@ -27,7 +26,7 @@ internal object LocalSecretHasher {
         } finally {
             spec.clearPassword()
         }
-        return "${algorithm.removePrefix("PBKDF2WithHmac").lowercase()}$${ITERATIONS}$${Base64.getEncoder().encodeToString(derived)}"
+        return "pbkdf2${algorithm.removePrefix("PBKDF2WithHmac").lowercase()}${ITERATIONS}${Base64.getEncoder().encodeToString(derived)}"
             .also { derived.fill(0) }
     }
 

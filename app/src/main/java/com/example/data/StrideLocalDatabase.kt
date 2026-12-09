@@ -137,14 +137,14 @@ interface StrideLocalDao {
     @Query("SELECT * FROM local_accounts WHERE userId = :userId")
     fun observeAccounts(userId: String): Flow<List<LocalAccountEntity>>
 
-    @Query("SELECT * FROM local_accounts WHERE id = :id LIMIT 1")
-    suspend fun getAccountById(id: String): LocalAccountEntity?
+    @Query("SELECT * FROM local_accounts WHERE id = :id AND userId = :userId LIMIT 1")
+    suspend fun getAccountById(id: String, userId: String): LocalAccountEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAccount(account: LocalAccountEntity)
 
-    @Query("DELETE FROM local_accounts WHERE id = :id")
-    suspend fun deleteAccount(id: String)
+    @Query("DELETE FROM local_accounts WHERE id = :id AND userId = :userId")
+    suspend fun deleteAccount(id: String, userId: String)
 
     @Query("SELECT * FROM local_assets WHERE userId = :userId")
     fun observeAssets(userId: String): Flow<List<LocalAssetEntity>>
@@ -152,8 +152,8 @@ interface StrideLocalDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAsset(asset: LocalAssetEntity)
 
-    @Query("DELETE FROM local_assets WHERE id = :id")
-    suspend fun deleteAsset(id: String)
+    @Query("DELETE FROM local_assets WHERE id = :id AND userId = :userId")
+    suspend fun deleteAsset(id: String, userId: String)
 
     @Query("SELECT * FROM local_liabilities WHERE userId = :userId")
     fun observeLiabilities(userId: String): Flow<List<LocalLiabilityEntity>>
@@ -161,8 +161,8 @@ interface StrideLocalDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertLiability(item: LocalLiabilityEntity)
 
-    @Query("DELETE FROM local_liabilities WHERE id = :id")
-    suspend fun deleteLiability(id: String)
+    @Query("DELETE FROM local_liabilities WHERE id = :id AND userId = :userId")
+    suspend fun deleteLiability(id: String, userId: String)
 
     @Query("SELECT * FROM local_budgets WHERE userId = :userId")
     fun observeBudgets(userId: String): Flow<List<LocalBudgetEntity>>
@@ -182,8 +182,8 @@ interface StrideLocalDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertGoal(goal: LocalGoalEntity)
 
-    @Query("DELETE FROM local_goals WHERE id = :id")
-    suspend fun deleteGoal(id: String)
+    @Query("DELETE FROM local_goals WHERE id = :id AND userId = :userId")
+    suspend fun deleteGoal(id: String, userId: String)
 
     @Query("SELECT * FROM local_habits WHERE userId = :userId")
     fun observeHabits(userId: String): Flow<List<LocalHabitEntity>>
@@ -191,8 +191,8 @@ interface StrideLocalDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertHabit(habit: LocalHabitEntity)
 
-    @Query("DELETE FROM local_habits WHERE id = :id")
-    suspend fun deleteHabit(id: String)
+    @Query("DELETE FROM local_habits WHERE id = :id AND userId = :userId")
+    suspend fun deleteHabit(id: String, userId: String)
 
     @Query("SELECT * FROM local_nw_history WHERE userId = :userId ORDER BY orderIndex ASC")
     fun observeNetWorthHistory(userId: String): Flow<List<LocalNetWorthPointEntity>>
@@ -206,8 +206,8 @@ interface StrideLocalDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAiMessage(msg: LocalAiMessageEntity)
 
-    @Query("DELETE FROM local_ai_messages WHERE id IN (:ids)")
-    suspend fun deleteAiMessagesByIds(ids: List<String>)
+    @Query("DELETE FROM local_ai_messages WHERE id IN (:ids) AND userId = :userId")
+    suspend fun deleteAiMessagesByIds(ids: List<String>, userId: String)
 
     @Query("DELETE FROM local_profiles WHERE userId = :userId")
     suspend fun clearProfilesForUser(userId: String)

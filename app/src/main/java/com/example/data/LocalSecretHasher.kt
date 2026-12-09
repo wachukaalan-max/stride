@@ -1,7 +1,7 @@
 package com.example.data
 
-import java.security.MessageDigest
 import android.util.Base64
+import java.security.MessageDigest
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
@@ -53,10 +53,11 @@ internal object LocalSecretHasher {
             return false
         }
         val salt = try {
-            Base64.getDecoder().decode(saltBase64)
+            Base64.decode(saltBase64, Base64.NO_WRAP)
         } catch (_: IllegalArgumentException) {
             return false
         }
+        if (salt.size !in 8..64 || expected.size !in 16..128) return false
         val spec = PBEKeySpec(secret.toCharArray(), salt, iterations, expected.size * 8)
         val actual = try {
             SecretKeyFactory.getInstance(algorithm).generateSecret(spec).encoded

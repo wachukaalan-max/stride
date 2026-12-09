@@ -1,25 +1,45 @@
 package com.example.ui.sheets
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,21 +53,37 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.AudioRecorderHelper
+import com.example.data.LiveWallpaperStyle
+import com.example.data.WallpaperPreferenceStore
 import com.example.model.AlertSeverity
 import com.example.model.StrideCurrency
+import com.example.model.UiState
 import com.example.model.WealthGraphStyle
+import com.example.ui.components.AmoledWavesBackground
 import com.example.ui.components.LiquidSubCard
 import com.example.ui.components.StatusPill
+import com.example.ui.screens.decodeScaledBitmapFromUri
 import com.example.ui.screens.strideTextFieldColors
 import com.example.ui.theme.StrideColors
+import com.example.viewmodel.StrideAiViewModel
 import com.example.viewmodel.StrideDashboardData
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
@@ -109,10 +145,44 @@ fun AlertsSheetContent(
 @Composable
 fun SearchStrideSheetContent(
     data: StrideDashboardData,
+    aiViewModel: StrideAiViewModel? = null,
     onDismiss: () -> Unit,
     onNavigateToTab: (Int) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
+    var matchBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var isRecordingAudio by remember { mutableStateOf(false) }
+    var audioPermissionNote by remember { mutableStateOf<String?>(null) }
+    val recorder = remember { AudioRecorderHelper() }
+    var recordJob by remember { mutableStateOf<Job?>(null) }
+
+    val smartSearchState = aiViewModel?.smartSearchState?.collectAsStateWithLifecycle()?.value
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let {
+            decodeScaledBitmapFromUri(context, it)?.let { bmp ->
+                matchBitmap = bmp
+                aiViewModel?.runSmartSearch(query.trim(), bmp, null, data)
+            }
+        }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            audioPermissionNote = null
+            isRecordingAudio = true
+            recordJob = scope.launch {
+                runCatching { recorder.startRecording() }.onFailure { isRecordingAudio = false }
+            }
+        } else {
+            audioPermissionNote = "Microphone permission needed for audio similarity match."
+        }
+    }
+
     val q = query.trim()
 
     val matchingGoals = remember(q, data.goals) {
@@ -143,7 +213,10 @@ fun SearchStrideSheetContent(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Search Stride", style = MaterialTheme.typography.headlineSmall, color = StrideColors.TextPrimary)
+            Column {
+                Text("SMART SEARCH & MATCH", style = MaterialTheme.typography.labelSmall, color = StrideColors.StrideEmerald)
+                Text("Search Stride OS", style = MaterialTheme.typography.headlineSmall, color = StrideColors.TextPrimary)
+            }
             IconButton(onClick = onDismiss) {
                 Icon(Icons.Rounded.Close, contentDescription = "Close", tint = StrideColors.TextSecondary)
             }
@@ -152,21 +225,165 @@ fun SearchStrideSheetContent(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Search goals, transactions, or habits...") },
+            placeholder = { Text("Try 'morning energy', 'house savings', or 'coffee'...") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("search_stride_input"),
             colors = strideTextFieldColors()
         )
 
-        if (q.isEmpty()) {
+        // Multimodal Similarity Match Controls (Text + Image + Audio)
+        if (aiViewModel != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = { aiViewModel.runSmartSearch(q, matchBitmap, null, data) },
+                    enabled = (q.isNotEmpty() || matchBitmap != null) && smartSearchState !is UiState.Loading,
+                    modifier = Modifier.weight(1f).height(44.dp).testTag("smart_match_search_btn"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = StrideColors.StrideEmerald,
+                        contentColor = StrideColors.AmoledBlack
+                    )
+                ) {
+                    Icon(Icons.Rounded.Hub, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Smart AI Match", fontWeight = FontWeight.Bold)
+                }
+
+                LiquidSubCard(
+                    modifier = Modifier.size(44.dp).testTag("smart_match_photo_btn"),
+                    cornerRadius = 12.dp,
+                    borderColor = StrideColors.InflowCyan.copy(alpha = 0.45f),
+                    onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = "Match by image", tint = StrideColors.InflowCyan, modifier = Modifier.size(19.dp))
+                    }
+                }
+
+                LiquidSubCard(
+                    modifier = Modifier.size(44.dp).testTag("smart_match_audio_btn"),
+                    cornerRadius = 12.dp,
+                    borderColor = if (isRecordingAudio) StrideColors.AlertCoral else StrideColors.StrideMint.copy(alpha = 0.45f),
+                    onClick = {
+                        if (isRecordingAudio) {
+                            val wav = recorder.stopAndBuildWav()
+                            recordJob?.cancel()
+                            isRecordingAudio = false
+                            if (wav.size > 100) {
+                                aiViewModel.runSmartSearch(q, matchBitmap, wav, data)
+                            }
+                        } else {
+                            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                audioPermissionNote = null
+                                isRecordingAudio = true
+                                recordJob = scope.launch {
+                                    runCatching { recorder.startRecording() }.onFailure { isRecordingAudio = false }
+                                }
+                            } else {
+                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                    }
+                ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isRecordingAudio) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                            contentDescription = if (isRecordingAudio) "Stop voice match" else "Match by voice",
+                            tint = if (isRecordingAudio) StrideColors.AlertCoral else StrideColors.StrideMint,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        audioPermissionNote?.let { note ->
+            Text(note, style = MaterialTheme.typography.bodySmall, color = StrideColors.WarningAmber)
+        }
+
+        matchBitmap?.let { bmp ->
+            LiquidSubCard(modifier = Modifier.fillMaxWidth(), borderColor = StrideColors.InflowCyan.copy(alpha = 0.4f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Visual match query",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp))
+                    )
+                    Text("Matching photo against Stride OS", style = MaterialTheme.typography.bodySmall, color = StrideColors.StrideMint, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { matchBitmap = null }, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Clear photo", tint = StrideColors.TextMuted, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+
+        // Semantic & Multimodal Smart Match Results
+        when (smartSearchState) {
+            is UiState.Loading -> {
+                LiquidSubCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = StrideColors.StrideEmerald, strokeWidth = 2.dp)
+                        Text("Computing semantic similarity across goals, spend & habits...", style = MaterialTheme.typography.bodySmall, color = StrideColors.TextSecondary)
+                    }
+                }
+            }
+            is UiState.Error -> {
+                LiquidSubCard(modifier = Modifier.fillMaxWidth(), borderColor = StrideColors.AlertCoral.copy(alpha = 0.45f)) {
+                    Text(smartSearchState.message, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = StrideColors.AlertCoral)
+                }
+            }
+            is UiState.Success -> {
+                Text("SEMANTIC & MULTIMODAL MATCHES", style = MaterialTheme.typography.labelSmall, color = StrideColors.StrideMint)
+                Text(smartSearchState.data.querySummary, style = MaterialTheme.typography.bodySmall, color = StrideColors.TextSecondary)
+                smartSearchState.data.matches.forEach { hit ->
+                    LiquidSubCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        borderColor = StrideColors.StrideEmerald.copy(alpha = 0.38f),
+                        onClick = {
+                            onDismiss()
+                            onNavigateToTab(hit.tabIndex)
+                        }
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("${hit.itemKind} · ${hit.title}", style = MaterialTheme.typography.titleSmall, color = StrideColors.TextPrimary, modifier = Modifier.weight(1f))
+                                StatusPill(text = "${hit.similarityPercent}% Match", color = StrideColors.StrideEmerald)
+                            }
+                            if (hit.subtitle.isNotBlank()) {
+                                Text(hit.subtitle, style = MaterialTheme.typography.labelSmall, color = StrideColors.TextMuted)
+                            }
+                            if (hit.matchReason.isNotBlank()) {
+                                Text(hit.matchReason, style = MaterialTheme.typography.bodySmall, color = StrideColors.TextSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+            null -> Unit
+        }
+
+        if (q.isEmpty() && smartSearchState == null) {
             Text(
-                text = "Type to search across your 2027 OS...",
+                text = "Type a keyword for instant matches, or use Smart AI Match with text, a photo, or voice.",
                 style = MaterialTheme.typography.bodySmall,
                 color = StrideColors.TextMuted
             )
-        } else if (matchingGoals.isEmpty() && matchingTxs.isEmpty() && matchingHabits.isEmpty()) {
-            Text("No matches found for \"$q\".", style = MaterialTheme.typography.bodyMedium, color = StrideColors.TextSecondary)
-        } else {
+        } else if (q.isNotEmpty() && (matchingGoals.isNotEmpty() || matchingTxs.isNotEmpty() || matchingHabits.isNotEmpty())) {
+            Text("INSTANT KEYWORD MATCHES", style = MaterialTheme.typography.labelSmall, color = StrideColors.TextMuted)
             matchingGoals.forEach { g ->
                 LiquidSubCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -202,6 +419,108 @@ fun SearchStrideSheetContent(
             }
         }
         Spacer(modifier = Modifier.height(14.dp))
+    }
+}
+
+@Composable
+fun WallpaperStudioSheetContent(
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    WallpaperPreferenceStore.ensureInitialized(context)
+    val currentStyle by WallpaperPreferenceStore.styleFlow.collectAsStateWithLifecycle()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.Wallpaper, contentDescription = null, tint = StrideColors.StrideEmerald, modifier = Modifier.size(22.dp))
+                Column {
+                    Text("LIVE BACKGROUNDS", style = MaterialTheme.typography.labelSmall, color = StrideColors.StrideEmerald)
+                    Text("Try New Live Wallpaper", style = MaterialTheme.typography.headlineSmall, color = StrideColors.TextPrimary)
+                }
+            }
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = StrideColors.TextSecondary)
+            }
+        }
+
+        Text(
+            text = "Tap any live canvas below to preview and apply it instantaneously across your Stride Liquid Glass OS.",
+            style = MaterialTheme.typography.bodySmall,
+            color = StrideColors.TextSecondary
+        )
+
+        LiveWallpaperStyle.entries.forEach { style ->
+            val selected = style == currentStyle
+            LiquidSubCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("wallpaper_option_${style.id}"),
+                cornerRadius = 18.dp,
+                borderColor = if (selected) StrideColors.StrideEmerald else StrideColors.GlassBorderSubtle,
+                onClick = { WallpaperPreferenceStore.setStyle(context, style) }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 68.dp, height = 56.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(
+                                1.dp,
+                                if (selected) StrideColors.StrideEmerald else StrideColors.GlassBorderSubtle,
+                                RoundedCornerShape(12.dp)
+                            )
+                    ) {
+                        AmoledWavesBackground(
+                            modifier = Modifier.fillMaxSize(),
+                            overrideStyle = style
+                        )
+                    }
+
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = style.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (selected) StrideColors.StrideMint else StrideColors.TextPrimary
+                            )
+                            StatusPill(
+                                text = if (selected) "Active" else style.badge,
+                                color = if (selected) StrideColors.StrideEmerald else StrideColors.InflowCyan
+                            )
+                        }
+                        Text(style.subtitle, style = MaterialTheme.typography.bodySmall, color = StrideColors.TextSecondary)
+                    }
+
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Selected wallpaper",
+                            tint = StrideColors.StrideEmerald,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
     }
 }
 
@@ -382,6 +701,36 @@ fun SettingsSheetContent(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     pair.forEach { st ->
                         SheetChip(st.title, selectedGraph == st, Modifier.weight(1f)) { selectedGraph = st }
+                    }
+                }
+            }
+        }
+
+        // Live Wallpaper Selector
+        val settingsContext = LocalContext.current
+        WallpaperPreferenceStore.ensureInitialized(settingsContext)
+        val activeWallpaper by WallpaperPreferenceStore.styleFlow.collectAsStateWithLifecycle()
+        Text("Live Wallpaper Background", style = MaterialTheme.typography.titleMedium, color = StrideColors.TextPrimary)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LiveWallpaperStyle.entries.forEach { wp ->
+                val isSelected = activeWallpaper == wp
+                LiquidSubCard(
+                    modifier = Modifier.width(142.dp),
+                    cornerRadius = 14.dp,
+                    borderColor = if (isSelected) StrideColors.StrideEmerald else StrideColors.GlassBorderSubtle,
+                    onClick = { WallpaperPreferenceStore.setStyle(settingsContext, wp) }
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        StatusPill(
+                            text = if (isSelected) "Active" else wp.badge,
+                            color = if (isSelected) StrideColors.StrideEmerald else StrideColors.InflowCyan
+                        )
+                        Text(wp.title, style = MaterialTheme.typography.labelLarge, color = StrideColors.TextPrimary)
                     }
                 }
             }

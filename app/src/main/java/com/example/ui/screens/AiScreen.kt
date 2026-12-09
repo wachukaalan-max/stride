@@ -62,16 +62,19 @@ import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.VolumeUp
@@ -116,10 +119,15 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.DocumentTextExtractor
 import com.example.model.AiMessageRecord
 import com.example.model.AlertSeverity
 import com.example.model.StrideAlert
 import com.example.model.UiState
+import com.example.ui.components.AssistantDecisionBubble
+import com.example.ui.components.AssistantDocumentBubble
+import com.example.ui.components.AssistantSmartMatchBubble
+import com.example.ui.components.AssistantSortScoreBubble
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidSubCard
 import com.example.ui.components.StatusPill
@@ -140,6 +148,38 @@ private enum class AiSlashCommand(
     val accent: Color,
     val tag: String
 ) {
+    DECIDE(
+        command = "/decide",
+        title = "Sort, Score & Decide",
+        subtitle = "Calibrated yes/no decision check & rubric scoring",
+        icon = Icons.Rounded.Checklist,
+        accent = StrideColors.WarningAmber,
+        tag = "tool_decide_score"
+    ),
+    SORT_ITEMS(
+        command = "/sort",
+        title = "Sort & Score Priorities",
+        subtitle = "Auto-categorize & rank your 2027 goals, habits & spend",
+        icon = Icons.Rounded.Sort,
+        accent = StrideColors.StrideEmerald,
+        tag = "tool_sort_priorities"
+    ),
+    ANALYZE_DOC(
+        command = "/docs",
+        title = "Analyze Docs & Files",
+        subtitle = "Summarize & extract PDF, DOCX, XLSX, or PPTX files",
+        icon = Icons.Rounded.Description,
+        accent = StrideColors.InflowCyan,
+        tag = "tool_analyze_docs"
+    ),
+    SMART_MATCH(
+        command = "/match",
+        title = "Smart Search & Match",
+        subtitle = "Semantic & photo similarity match across your Stride OS",
+        icon = Icons.Rounded.Hub,
+        accent = StrideColors.StrideMint,
+        tag = "tool_smart_match"
+    ),
     DEEP_RESEARCH(
         command = "/deep",
         title = "Deep Research",
@@ -205,6 +245,13 @@ private enum class AttachOption(
     val accent: Color,
     val tag: String
 ) {
+    DOCUMENT(
+        title = "Analyze Docs & Files (PDF, DOCX, XLSX, PPTX)",
+        subtitle = "Summarize key points, extract data & ask grounded questions",
+        icon = Icons.Rounded.Description,
+        accent = StrideColors.InflowCyan,
+        tag = "attach_document_btn"
+    ),
     CAMERA(
         title = "Take Photo (Camera)",
         subtitle = "Snap a receipt, bill, or document for Gemini",
@@ -214,17 +261,10 @@ private enum class AttachOption(
     ),
     IMAGE(
         title = "Attach Image",
-        subtitle = "Pick a photo or screenshot to chat with Gemini",
+        subtitle = "Pick a photo or screenshot to chat or smart-match",
         icon = Icons.Rounded.PhotoLibrary,
         accent = StrideColors.StrideMint,
         tag = "attach_image_btn"
-    ),
-    DOCUMENT(
-        title = "Attach Document / PDF",
-        subtitle = "Send a PDF statement, CSV, or text file to Gemini",
-        icon = Icons.Rounded.Description,
-        accent = StrideColors.InflowCyan,
-        tag = "attach_document_btn"
     ),
     VIDEO(
         title = "Attach Video Clip",
@@ -264,6 +304,7 @@ fun AiScreen(
     data: StrideDashboardData,
     aiViewModel: StrideAiViewModel,
     onOpenWeeklyReport: () -> Unit,
+    onNavigateToTab: (Int) -> Unit = {},
     onApplyParsedReceipt: (merchant: String, amountMajor: Double, category: String, txType: String) -> Unit
 ) {
     val context = LocalContext.current
@@ -280,10 +321,12 @@ fun AiScreen(
     val ttsError by aiViewModel.ttsError.collectAsStateWithLifecycle()
     val toolTimeline by aiViewModel.toolTimeline.collectAsStateWithLifecycle()
     val pendingAttachment by aiViewModel.pendingAttachment.collectAsStateWithLifecycle()
+    val activeDocumentPayload by aiViewModel.activeDocumentPayload.collectAsStateWithLifecycle()
 
     var chatInput by remember { mutableStateOf("") }
     var attachMenuOpen by remember { mutableStateOf(false) }
     var imageToolActive by remember { mutableStateOf(false) }
+    var autoAnalyzePickedDoc by remember { mutableStateOf(false) }
     var selectedAspect by remember { mutableStateOf(AspectRatio.LANDSCAPE_16x9) }
     var selectedImageSize by remember { mutableStateOf(ImageSize.SIZE_1K) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -312,8 +355,10 @@ fun AiScreen(
         }
     }
 
-    // Document / PDF / File -> Attach to Gemini Chat
+    // Document / PDF / DOCX / XLSX / PPTX -> Attach or Structured Analyze
     val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val runImmediate = autoAnalyzePickedDoc
+        autoAnalyzePickedDoc = false
         uri?.let {
             val mime = context.contentResolver.getType(it) ?: "application/pdf"
             val name = resolveDisplayName(context, it) ?: "Document"
@@ -324,7 +369,13 @@ fun AiScreen(
             } else {
                 val bytes = context.contentResolver.openInputStream(it)?.use { stream -> stream.readBytes() }
                 if (bytes != null) {
-                    aiViewModel.attachDocument(bytes, mime, name)
+                    if (runImmediate) {
+                        val prepared = DocumentTextExtractor.prepare(bytes, mime, name)
+                        aiViewModel.analyzeDocumentInChat(prepared, chatInput.trim().ifBlank { null }, data)
+                        chatInput = ""
+                    } else {
+                        aiViewModel.attachDocument(bytes, mime, name)
+                    }
                 }
             }
         }
@@ -430,9 +481,10 @@ fun AiScreen(
         when (option) {
             AttachOption.CAMERA -> launchCameraCapture()
             AttachOption.IMAGE -> chatImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            AttachOption.DOCUMENT -> documentPicker.launch(
-                arrayOf("application/pdf", "text/*", "application/json", "image/*", "video/*")
-            )
+            AttachOption.DOCUMENT -> {
+                autoAnalyzePickedDoc = false
+                documentPicker.launch(DocumentTextExtractor.supportedOpenDocumentMimeTypes)
+            }
             AttachOption.VIDEO -> videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
             AttachOption.RECEIPT_EXTRACT -> receiptPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
@@ -441,6 +493,21 @@ fun AiScreen(
     val executeSlashCommand: (AiSlashCommand) -> Unit = { cmd ->
         attachMenuOpen = false
         when (cmd) {
+            AiSlashCommand.DECIDE -> {
+                chatInput = "/decide Should I buy or prioritize "
+            }
+            AiSlashCommand.SORT_ITEMS -> {
+                if (slashToken != null) chatInput = ""
+                aiViewModel.sortAndScoreInChat("All Goals, Habits & Spend", data)
+            }
+            AiSlashCommand.ANALYZE_DOC -> {
+                if (slashToken != null) chatInput = ""
+                autoAnalyzePickedDoc = true
+                documentPicker.launch(DocumentTextExtractor.supportedOpenDocumentMimeTypes)
+            }
+            AiSlashCommand.SMART_MATCH -> {
+                chatInput = "/match "
+            }
             AiSlashCommand.DEEP_RESEARCH -> {
                 aiViewModel.toggleDeepThinking()
                 if (slashToken != null) chatInput = ""
@@ -481,6 +548,48 @@ fun AiScreen(
         val lower = raw.lowercase()
 
         when {
+            lower == "/decide" -> {
+                chatInput = ""
+                aiViewModel.evaluateDecisionInChat(
+                    question = "Review my current budget surplus, cashflow, and active 2027 goals: should I accelerate savings or hold cash right now?",
+                    data = data
+                )
+            }
+            lower.startsWith("/decide ") -> {
+                val query = raw.substring(8).trim()
+                if (query.isNotEmpty()) {
+                    chatInput = ""
+                    aiViewModel.evaluateDecisionInChat(query, data)
+                }
+            }
+            lower == "/sort" -> {
+                chatInput = ""
+                aiViewModel.sortAndScoreInChat("All Goals, Habits & Spend", data)
+            }
+            lower.startsWith("/sort ") -> {
+                val focus = raw.substring(6).trim().ifBlank { "Goals & Habits" }
+                chatInput = ""
+                aiViewModel.sortAndScoreInChat(focus, data)
+            }
+            lower == "/docs" || lower == "/doc" || lower == "/analyze" -> {
+                val pendingDoc = (pendingAttachment as? ChatPendingAttachment.Document)?.payload
+                if (pendingDoc != null) {
+                    aiViewModel.clearPendingAttachment()
+                    chatInput = ""
+                    aiViewModel.analyzeDocumentInChat(pendingDoc, null, data)
+                } else {
+                    chatInput = ""
+                    autoAnalyzePickedDoc = true
+                    documentPicker.launch(DocumentTextExtractor.supportedOpenDocumentMimeTypes)
+                }
+            }
+            lower == "/match" || lower.startsWith("/match ") -> {
+                val query = if (lower.startsWith("/match ")) raw.substring(7).trim() else ""
+                val imgBmp = (pendingAttachment as? ChatPendingAttachment.Image)?.bitmap
+                if (imgBmp != null) aiViewModel.clearPendingAttachment()
+                chatInput = ""
+                aiViewModel.runSmartMatchInChat(query, imgBmp, data)
+            }
             lower == "/deep" -> {
                 aiViewModel.setDeepThinking(true)
                 chatInput = ""
@@ -561,8 +670,14 @@ fun AiScreen(
                 imageToolActive = false
             }
             !isChatLoading -> {
-                chatInput = ""
-                aiViewModel.sendAdvisorMessage(raw, data.aiMessages, liveContext)
+                val pendingDoc = pendingAttachment as? ChatPendingAttachment.Document
+                if (pendingDoc != null && raw.isEmpty()) {
+                    aiViewModel.clearPendingAttachment()
+                    aiViewModel.analyzeDocumentInChat(pendingDoc.payload, null, data)
+                } else {
+                    chatInput = ""
+                    aiViewModel.sendAdvisorMessage(raw, data.aiMessages, liveContext)
+                }
             }
         }
     }
@@ -709,6 +824,62 @@ fun AiScreen(
                                             AssistantSignalsBubble(alerts = tool.alerts)
                                         }
                                     }
+
+                                    is ChatToolItem.DecisionResult -> {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            UserChatBubble(
+                                                text = "/decide ${tool.question}",
+                                                usedDeepThinking = false,
+                                                usedSearch = false,
+                                                customBadge = "Decision Check"
+                                            )
+                                            AssistantDecisionBubble(tool = tool)
+                                        }
+                                    }
+
+                                    is ChatToolItem.SortScoreResult -> {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            UserChatBubble(
+                                                text = "/sort ${tool.focusArea}",
+                                                usedDeepThinking = false,
+                                                usedSearch = false,
+                                                customBadge = "Priority Scorer"
+                                            )
+                                            AssistantSortScoreBubble(tool = tool)
+                                        }
+                                    }
+
+                                    is ChatToolItem.DocumentResult -> {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            UserChatBubble(
+                                                text = "/docs Analyze ${tool.fileName}",
+                                                usedDeepThinking = false,
+                                                usedSearch = false,
+                                                customBadge = tool.formatLabel
+                                            )
+                                            AssistantDocumentBubble(
+                                                tool = tool,
+                                                onAskFollowUp = { q ->
+                                                    chatInput = q
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    is ChatToolItem.SmartMatchResult -> {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            UserChatBubble(
+                                                text = "/match ${tool.queryLabel}",
+                                                usedDeepThinking = false,
+                                                usedSearch = false,
+                                                customBadge = "Smart Match"
+                                            )
+                                            AssistantSmartMatchBubble(
+                                                tool = tool,
+                                                onNavigateToTab = onNavigateToTab
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -764,6 +935,45 @@ fun AiScreen(
                     )
                 }
 
+                // Grounded Document Context Chip (when a PDF/DOCX/XLSX/PPTX is loaded for Q&A)
+                AnimatedVisibility(visible = activeDocumentPayload != null && pendingAttachment == null) {
+                    activeDocumentPayload?.let { doc ->
+                        LiquidSubCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = 12.dp,
+                            borderColor = StrideColors.InflowCyan.copy(alpha = 0.45f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Grounded in ${doc.formatLabel}: ${doc.fileName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = StrideColors.InflowCyan,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { aiViewModel.clearActiveDocumentContext() },
+                                    modifier = Modifier.size(22.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear grounded file",
+                                        tint = StrideColors.TextMuted,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 ChatComposerBar(
                     input = chatInput,
                     onInputChange = {
@@ -777,6 +987,11 @@ fun AiScreen(
                         chatInput = if (chatInput.isBlank()) "/" else "/$chatInput"
                     },
                     pendingAttachment = pendingAttachment,
+                    onAnalyzePendingDocument = { docAtt ->
+                        aiViewModel.clearPendingAttachment()
+                        aiViewModel.analyzeDocumentInChat(docAtt.payload, chatInput.trim().ifBlank { null }, data)
+                        chatInput = ""
+                    },
                     onClearAttachment = { aiViewModel.clearPendingAttachment() },
                     deepThinking = deepThinking,
                     onDisableDeepThinking = { aiViewModel.setDeepThinking(false) },
@@ -1042,11 +1257,13 @@ private fun ChatEmptyWelcomeState(
         "Analyze my spending"
     )
     val slashShortcuts = listOf(
+        AiSlashCommand.DECIDE,
+        AiSlashCommand.SORT_ITEMS,
+        AiSlashCommand.ANALYZE_DOC,
+        AiSlashCommand.SMART_MATCH,
         AiSlashCommand.DEEP_RESEARCH,
         AiSlashCommand.WEB_SEARCH,
-        AiSlashCommand.IMAGE_GEN,
-        AiSlashCommand.SCAN_RECEIPT,
-        AiSlashCommand.LIVE_SIGNALS
+        AiSlashCommand.IMAGE_GEN
     )
 
     Column(
@@ -1753,6 +1970,7 @@ private fun ChatComposerBar(
     onToggleAttachMenu: () -> Unit,
     onInsertSlash: () -> Unit,
     pendingAttachment: ChatPendingAttachment?,
+    onAnalyzePendingDocument: (ChatPendingAttachment.Document) -> Unit,
     onClearAttachment: () -> Unit,
     deepThinking: Boolean,
     onDisableDeepThinking: () -> Unit,
@@ -1845,7 +2063,7 @@ private fun ChatComposerBar(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = if (att.mimeType.startsWith("video/")) Icons.Rounded.VideoFile else Icons.Rounded.Description,
+                                            imageVector = if (att.payload.formatLabel == "VIDEO") Icons.Rounded.VideoFile else Icons.Rounded.Description,
                                             contentDescription = null,
                                             tint = StrideColors.InflowCyan,
                                             modifier = Modifier.size(20.dp)
@@ -1864,12 +2082,31 @@ private fun ChatComposerBar(
                                 Text(
                                     text = if (imageToolActive && att is ChatPendingAttachment.Image) {
                                         "Ready as Nano Banana 2 edit reference"
+                                    } else if (att is ChatPendingAttachment.Document) {
+                                        "Tap Analyze or ask a question about this ${att.payload.formatLabel}"
                                     } else {
                                         "Attached for Gemini chatbot"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = StrideColors.StrideMint
                                 )
+                            }
+                            if (att is ChatPendingAttachment.Document && att.payload.formatLabel != "VIDEO") {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(StrideColors.InflowCyan.copy(alpha = 0.22f))
+                                        .border(1.dp, StrideColors.InflowCyan.copy(alpha = 0.55f), CircleShape)
+                                        .clickable { onAnalyzePendingDocument(att) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "Analyze",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = StrideColors.InflowCyan
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = onClearAttachment,

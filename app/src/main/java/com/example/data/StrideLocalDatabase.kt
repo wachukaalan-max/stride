@@ -208,6 +208,36 @@ interface StrideLocalDao {
 
     @Query("DELETE FROM local_ai_messages WHERE id IN (:ids)")
     suspend fun deleteAiMessagesByIds(ids: List<String>)
+
+    @Query("DELETE FROM local_profiles WHERE userId = :userId")
+    suspend fun clearProfilesForUser(userId: String)
+
+    @Query("DELETE FROM local_accounts WHERE userId = :userId")
+    suspend fun clearAccountsForUser(userId: String)
+
+    @Query("DELETE FROM local_assets WHERE userId = :userId")
+    suspend fun clearAssetsForUser(userId: String)
+
+    @Query("DELETE FROM local_liabilities WHERE userId = :userId")
+    suspend fun clearLiabilitiesForUser(userId: String)
+
+    @Query("DELETE FROM local_budgets WHERE userId = :userId")
+    suspend fun clearBudgetsForUser(userId: String)
+
+    @Query("DELETE FROM local_transactions WHERE userId = :userId")
+    suspend fun clearTransactionsForUser(userId: String)
+
+    @Query("DELETE FROM local_goals WHERE userId = :userId")
+    suspend fun clearGoalsForUser(userId: String)
+
+    @Query("DELETE FROM local_habits WHERE userId = :userId")
+    suspend fun clearHabitsForUser(userId: String)
+
+    @Query("DELETE FROM local_nw_history WHERE userId = :userId")
+    suspend fun clearNetWorthHistoryForUser(userId: String)
+
+    @Query("DELETE FROM local_ai_messages WHERE userId = :userId")
+    suspend fun clearAiMessagesForUser(userId: String)
 }
 
 @Database(

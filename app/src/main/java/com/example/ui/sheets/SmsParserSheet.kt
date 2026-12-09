@@ -19,11 +19,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,11 +52,13 @@ import com.example.ui.components.LiquidSubCard
 import com.example.ui.components.StatusPill
 import com.example.ui.screens.strideTextFieldColors
 import com.example.ui.theme.StrideColors
+import com.example.viewmodel.StrideAiViewModel
 import com.example.viewmodel.StrideDashboardData
 
 @Composable
 fun SmsParserSheetContent(
     data: StrideDashboardData,
+    aiViewModel: StrideAiViewModel? = null,
     onDismiss: () -> Unit,
     onAutoLogBatch: (List<ParsedSmsTransaction>, FinancialAccount?) -> Unit
 ) {
@@ -64,6 +68,9 @@ fun SmsParserSheetContent(
     var sampleIndex by remember { mutableIntStateOf(0) }
     var selectedAccount by remember { mutableStateOf<FinancialAccount?>(null) }
     var categoryOverrides by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var aiScores by remember { mutableStateOf<Map<String, Pair<String, Int>>>(emptyMap()) }
+    var isScoringAi by remember { mutableStateOf(false) }
+    var aiScoreError by remember { mutableStateOf<String?>(null) }
 
     val parsedList = remember(smsInput, categoryOverrides) {
         val blocks = smsInput
@@ -118,6 +125,7 @@ fun SmsParserSheetContent(
                     sampleIndex = (sampleIndex + 1) % SmsTransactionParser.sampleSmsAlerts.size
                     smsInput = SmsTransactionParser.sampleSmsAlerts[sampleIndex].body
                     categoryOverrides = emptyMap()
+                    aiScores = emptyMap()
                 },
                 modifier = Modifier.weight(1f).testTag("sms_next_sample_btn"),
                 shape = RoundedCornerShape(12.dp),
@@ -130,6 +138,7 @@ fun SmsParserSheetContent(
                 onClick = {
                     smsInput = SmsTransactionParser.sampleSmsAlerts.take(5).joinToString("\n") { it.body }
                     categoryOverrides = emptyMap()
+                    aiScores = emptyMap()
                 },
                 modifier = Modifier.weight(1f).testTag("sms_load_batch_btn"),
                 shape = RoundedCornerShape(12.dp),
@@ -137,6 +146,53 @@ fun SmsParserSheetContent(
             ) {
                 Text("Simulate 5 Alerts", color = StrideColors.InflowCyan, fontWeight = FontWeight.SemiBold)
             }
+        }
+
+        if (aiViewModel != null && parsedList.isNotEmpty()) {
+            OutlinedButton(
+                onClick = {
+                    isScoringAi = true
+                    aiScoreError = null
+                    val summary = parsedList.joinToString("\n") { item ->
+                        "[id=${item.referenceCode}] ${item.merchantTitle} | ${item.txType} | ${item.currency.code} ${item.amountMajor} | rawCat=${item.category}"
+                    }
+                    aiViewModel.scoreSmsBatchWithAi(summary, data) { result ->
+                        isScoringAi = false
+                        result.onSuccess { batch ->
+                            val newCats = categoryOverrides.toMutableMap()
+                            val newScores = mutableMapOf<String, Pair<String, Int>>()
+                            batch.items.forEach { scored ->
+                                if (scored.assignedCategory in categories) {
+                                    newCats[scored.itemId] = scored.assignedCategory
+                                }
+                                newScores[scored.itemId] = scored.priorityTier to scored.scorePercent
+                            }
+                            categoryOverrides = newCats
+                            aiScores = newScores
+                        }.onFailure { err ->
+                            aiScoreError = err.localizedMessage ?: "AI scoring failed."
+                        }
+                    }
+                },
+                enabled = !isScoringAi,
+                modifier = Modifier.fillMaxWidth().testTag("sms_ai_score_btn"),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, StrideColors.WarningAmber.copy(alpha = 0.55f))
+            ) {
+                if (isScoringAi) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = StrideColors.WarningAmber, strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Gemini Scoring Alerts...", color = StrideColors.WarningAmber, fontWeight = FontWeight.SemiBold)
+                } else {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = StrideColors.WarningAmber, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("AI Categorize & Budget-Fit Score", color = StrideColors.WarningAmber, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        aiScoreError?.let { err ->
+            Text(err, style = MaterialTheme.typography.bodySmall, color = StrideColors.AlertCoral)
         }
 
         // Sample template chips
@@ -154,6 +210,7 @@ fun SmsParserSheetContent(
                         .clickable {
                             smsInput = tpl.body
                             categoryOverrides = emptyMap()
+                            aiScores = emptyMap()
                         }
                         .padding(horizontal = 12.dp, vertical = 7.dp)
                 ) {
@@ -216,6 +273,7 @@ fun SmsParserSheetContent(
                     "savings" -> StrideColors.InflowCyan to ""
                     else -> StrideColors.AlertCoral to "-"
                 }
+                val scoreInfo = aiScores[item.referenceCode]
                 LiquidSubCard(
                     modifier = Modifier.fillMaxWidth(),
                     borderColor = typeColor.copy(alpha = 0.35f)
@@ -230,11 +288,16 @@ fun SmsParserSheetContent(
                                 Text("${item.provider} · Ref ${item.referenceCode}", style = MaterialTheme.typography.labelSmall, color = StrideColors.TextMuted)
                                 Text(item.merchantTitle, style = MaterialTheme.typography.titleSmall, color = StrideColors.TextPrimary)
                             }
-                            Text(
-                                text = "$prefix${data.formatMoney(kesCents)}",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = typeColor
-                            )
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = "$prefix${data.formatMoney(kesCents)}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = typeColor
+                                )
+                                scoreInfo?.let { (tier, score) ->
+                                    StatusPill(text = "Fit $score% · $tier", color = StrideColors.WarningAmber)
+                                }
+                            }
                         }
 
                         Row(

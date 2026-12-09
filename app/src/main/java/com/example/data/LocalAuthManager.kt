@@ -135,6 +135,22 @@ class LocalAuthManager(private val context: Context) {
         return Result.success(uid)
     }
 
+    suspend fun signInDemoWithPin(pin: String): Result<String> {
+        val clean = pin.trim()
+        if (clean != DEMO_PIN && !clean.equals(DEMO_RECOVERY_CODE, ignoreCase = true)) {
+            return Result.failure(IllegalArgumentException("Incorrect Demo PIN. Use PIN $DEMO_PIN or key $DEMO_RECOVERY_CODE."))
+        }
+        DemoAccountSeeder.ensureDemoSeeded(context, forceReset = false)
+        _unlockedUid.value = DEMO_UID
+        return Result.success(DEMO_UID)
+    }
+
+    suspend fun enterDemoAccount(forceReset: Boolean = false): Result<String> {
+        DemoAccountSeeder.ensureDemoSeeded(context, forceReset = forceReset)
+        _unlockedUid.value = DEMO_UID
+        return Result.success(DEMO_UID)
+    }
+
     fun lockVault() {
         _unlockedUid.value = null
     }
@@ -154,6 +170,12 @@ class LocalAuthManager(private val context: Context) {
     }
 
     companion object {
+        const val DEMO_UID = "demo_stride_2027"
+        const val DEMO_EMAIL = "demo@stride.os"
+        const val DEMO_PIN = "2027"
+        const val DEMO_RECOVERY_CODE = "STRD-DEMO-2027"
+        const val DEMO_DISPLAY_NAME = "Alan (Demo)"
+
         private val _unlockedUid = MutableStateFlow<String?>(null)
         val unlockedUid: StateFlow<String?> = _unlockedUid.asStateFlow()
     }

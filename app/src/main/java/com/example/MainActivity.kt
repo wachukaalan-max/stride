@@ -90,10 +90,10 @@ class MainActivity : ComponentActivity() {
                         onAuthSuccess = {}
                     )
                 } else {
-                    val defaultDisplayName = if (isLocalMode) {
-                        localMeta.displayName.ifBlank { "Alan" }
-                    } else {
-                        firebaseUser?.displayName ?: firebaseUser?.email?.substringBefore("@") ?: "Alan"
+                    val defaultDisplayName = when {
+                        activeUid == LocalAuthManager.DEMO_UID -> LocalAuthManager.DEMO_DISPLAY_NAME
+                        isLocalMode -> localMeta.displayName.ifBlank { "Alan" }
+                        else -> firebaseUser?.displayName ?: firebaseUser?.email?.substringBefore("@") ?: "Alan"
                     }
 
                     key("${isLocalMode}_$activeUid") {
@@ -183,7 +183,11 @@ private fun AuthenticatedStrideHost(
                         strokeWidth = 3.dp
                     )
                     Text(
-                        text = if (isLocalVaultMode) "Unlocking Phone Vault..." else "Syncing STRIDE 2027...",
+                        text = when {
+                            uid == LocalAuthManager.DEMO_UID -> "Opening STRIDE Demo Account..."
+                            isLocalVaultMode -> "Unlocking Phone Vault..."
+                            else -> "Syncing STRIDE 2027..."
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         color = StrideColors.TextSecondary
                     )

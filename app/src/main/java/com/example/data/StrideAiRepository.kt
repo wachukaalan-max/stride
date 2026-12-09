@@ -79,6 +79,68 @@ data class HabitCoachRecommendation(
     val encouragement: String
 )
 
+data class RubricCriterionScore(
+    val criterion: String,
+    val scoreOutOf10: Int,
+    val note: String
+)
+
+data class DecisionScoreResult(
+    val question: String,
+    val verdict: String,
+    val confidencePercent: Int,
+    val rubricScore: Int,
+    val category: String,
+    val rationale: String,
+    val nextAction: String,
+    val criteria: List<RubricCriterionScore>
+)
+
+data class SortedScoredItem(
+    val itemId: String,
+    val title: String,
+    val itemType: String,
+    val assignedCategory: String,
+    val priorityTier: String,
+    val scorePercent: Int,
+    val reason: String
+)
+
+data class BatchSortScoreResult(
+    val headline: String,
+    val items: List<SortedScoredItem>
+)
+
+data class ExtractedDocMetric(
+    val label: String,
+    val value: String
+)
+
+data class DocumentAnalysisResult(
+    val fileName: String,
+    val formatLabel: String,
+    val documentType: String,
+    val summary: String,
+    val keyPoints: List<String>,
+    val structuredData: List<ExtractedDocMetric>,
+    val suggestedAction: String
+)
+
+data class SmartMatchHit(
+    val itemId: String,
+    val itemKind: String,
+    val title: String,
+    val subtitle: String,
+    val similarityPercent: Int,
+    val matchReason: String,
+    val tabIndex: Int
+)
+
+data class SmartSearchResult(
+    val querySummary: String,
+    val matches: List<SmartMatchHit>
+)
+
 class StrideAiRepository {
 
     private fun buildSystemInstruction(liveContext: String): Content = content {
@@ -226,6 +288,223 @@ class StrideAiRepository {
         )
     }
 
+    private val decisionSchema = Schema.obj(
+        properties = mapOf(
+            "verdict" to Schema.enumeration(
+                values = listOf("YES", "NO", "WAIT"),
+                description = "Calibrated decision verdict"
+            ),
+            "confidencePercent" to Schema.integer(description = "Confidence from 0 to 100"),
+            "rubricScore" to Schema.integer(description = "Calibrated rubric score from 0 to 100"),
+            "category" to Schema.string(description = "Short classification tag like Impulse Check, High-ROI Goal, or Budget Safe"),
+            "rationale" to Schema.string(description = "1-2 sentence rationale grounded in the user's real live numbers"),
+            "nextAction" to Schema.string(description = "Specific concrete next step"),
+            "criteria" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "criterion" to Schema.string(description = "Rubric criterion name"),
+                        "scoreOutOf10" to Schema.integer(description = "Score from 1 to 10"),
+                        "note" to Schema.string(description = "Short 1-line note")
+                    )
+                ),
+                description = "3 to 4 calibrated rubric criteria"
+            )
+        )
+    )
+
+    private val primaryDecisionModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = decisionSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            }
+        )
+    }
+
+    private val fallbackDecisionModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = decisionSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+        )
+    }
+
+    private val batchSortSchema = Schema.obj(
+        properties = mapOf(
+            "headline" to Schema.string(description = "Short summary headline of the sorted prioritization"),
+            "items" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "itemId" to Schema.string(description = "Exact ID of the item from input"),
+                        "title" to Schema.string(description = "Item title"),
+                        "itemType" to Schema.string(description = "Goal, Habit, Budget, or Transaction"),
+                        "assignedCategory" to Schema.string(description = "Assigned category or theme"),
+                        "priorityTier" to Schema.enumeration(
+                            values = listOf("P1 Critical", "P2 High", "P3 Steady", "P4 Defer"),
+                            description = "Calibrated priority tier"
+                        ),
+                        "scorePercent" to Schema.integer(description = "0 to 100 calibrated rubric impact/fit score"),
+                        "reason" to Schema.string(description = "Concise 1-sentence reason for this score and category")
+                    )
+                ),
+                description = "Sorted items ordered highest score first"
+            )
+        )
+    )
+
+    private val primaryBatchSortModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = batchSortSchema
+                maxOutputTokens = 8192
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            }
+        )
+    }
+
+    private val fallbackBatchSortModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = batchSortSchema
+                maxOutputTokens = 8192
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+        )
+    }
+
+    private val documentAnalysisSchema = Schema.obj(
+        properties = mapOf(
+            "documentType" to Schema.string(description = "Classified document type e.g. Bank Statement, Invoice, Budget Sheet, Pitch Deck, Contract"),
+            "summary" to Schema.string(description = "Clear 2-3 sentence executive summary grounded in the uploaded file"),
+            "keyPoints" to Schema.array(
+                items = Schema.string(),
+                description = "3 to 6 key takeaways extracted directly from the file"
+            ),
+            "structuredData" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "label" to Schema.string(description = "Metric, line item, date, entity, or field name"),
+                        "value" to Schema.string(description = "Extracted value, amount, or status")
+                    )
+                ),
+                description = "4 to 10 key structured data fields or figures found in the file"
+            ),
+            "suggestedAction" to Schema.string(description = "1 practical action inside Stride OS based on this file")
+        )
+    )
+
+    private val primaryDocAnalysisModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = documentAnalysisSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+        )
+    }
+
+    private val fallbackDocAnalysisModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = documentAnalysisSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            }
+        )
+    }
+
+    private val smartSearchSchema = Schema.obj(
+        properties = mapOf(
+            "querySummary" to Schema.string(description = "Brief 1-sentence interpretation of what the user is searching or matching for"),
+            "matches" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "itemId" to Schema.string(description = "Exact ID from the Stride index"),
+                        "itemKind" to Schema.enumeration(
+                            values = listOf("Goal", "Transaction", "Habit", "Budget", "Account", "Asset"),
+                            description = "Entity kind"
+                        ),
+                        "title" to Schema.string(description = "Title of the matched item"),
+                        "subtitle" to Schema.string(description = "Amount, streak, category, or status summary"),
+                        "similarityPercent" to Schema.integer(description = "Semantic similarity score 0 to 100"),
+                        "matchReason" to Schema.string(description = "Short explanation of why this semantically matches the query/media"),
+                        "tabIndex" to Schema.integer(description = "0=Home, 1=Goals, 2=Money, 3=Habits")
+                    )
+                ),
+                description = "Top semantic matches ordered from highest similarityPercent to lowest"
+            )
+        )
+    )
+
+    private val primarySmartSearchTextModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = smartSearchSchema
+                maxOutputTokens = 8192
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            }
+        )
+    }
+
+    private val primarySmartSearchMultimodalModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = smartSearchSchema
+                maxOutputTokens = 8192
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            }
+        )
+    }
+
+    private val fallbackSmartSearchModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = smartSearchSchema
+                maxOutputTokens = 8192
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            }
+        )
+    }
+
     private val ttsModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.1-flash-tts-preview",
@@ -278,6 +557,8 @@ class StrideAiRepository {
         attachedBitmap: Bitmap? = null,
         attachedBytes: ByteArray? = null,
         attachedMimeType: String? = null,
+        attachedExtractedDocText: String? = null,
+        attachedFileName: String? = null,
         onChunk: (String) -> Unit
     ): Result<String> {
         return try {
@@ -307,10 +588,15 @@ class StrideAiRepository {
                 if (attachedBytes != null && !attachedMimeType.isNullOrBlank()) {
                     inlineData(attachedBytes, attachedMimeType)
                 }
-                text(userMessage)
+                if (!attachedExtractedDocText.isNullOrBlank()) {
+                    val label = attachedFileName ?: "Uploaded Document"
+                    text("UPLOADED FILE ($label) EXTRACTED CONTENT:\n$attachedExtractedDocText\n\nUSER QUESTION:\n$userMessage")
+                } else {
+                    text(userMessage)
+                }
             }
 
-            val hasMedia = attachedBitmap != null || attachedBytes != null
+            val hasMedia = attachedBitmap != null || attachedBytes != null || !attachedExtractedDocText.isNullOrBlank()
             val primaryBudget = if (deepThinking || hasMedia) 45_000L else PRIMARY_TIMEOUT_MS
             val fullText = runWithFallback(
                 primary = primary,
@@ -447,6 +733,301 @@ class StrideAiRepository {
             Result.failure(IllegalStateException("Habit coaching timed out. Please try again."))
         } catch (e: Exception) {
             Log.e(TAG, "Habit coaching failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun evaluateDecisionAndScore(
+        question: String,
+        liveContext: String
+    ): Result<DecisionScoreResult> {
+        return try {
+            val prompt = """
+                You are Stride's calibrated decision & rubric scoring engine.
+                Evaluate this user decision, purchase check, or prioritization question against their real financial capacity, budgets, goals, and habits.
+                Return a calibrated verdict (YES, NO, or WAIT), confidencePercent (0-100), rubricScore (0-100), category tag, concise rationale, concrete nextAction, and 3-4 rubric criteria (scoreOutOf10).
+
+                DECISION / QUESTION:
+                $question
+
+                LIVE USER SNAPSHOT:
+                $liveContext
+            """.trimIndent()
+
+            val jsonString = runWithFallback(primaryDecisionModel, fallbackDecisionModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(prompt).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+            if (jsonString.isBlank()) {
+                return Result.failure(IllegalStateException("Model returned empty decision score."))
+            }
+            val obj = JSONObject(jsonString)
+            val criteriaArr = obj.optJSONArray("criteria")
+            val criteria = if (criteriaArr != null) {
+                (0 until criteriaArr.length()).mapNotNull { idx ->
+                    val item = criteriaArr.optJSONObject(idx) ?: return@mapNotNull null
+                    val name = item.optString("criterion").trim()
+                    if (name.isBlank()) null
+                    else RubricCriterionScore(
+                        criterion = name,
+                        scoreOutOf10 = item.optInt("scoreOutOf10", 5).coerceIn(1, 10),
+                        note = item.optString("note", "").trim()
+                    )
+                }
+            } else emptyList()
+
+            Result.success(
+                DecisionScoreResult(
+                    question = question,
+                    verdict = obj.optString("verdict", "WAIT").uppercase().let {
+                        if (it in listOf("YES", "NO", "WAIT")) it else "WAIT"
+                    },
+                    confidencePercent = obj.optInt("confidencePercent", 75).coerceIn(0, 100),
+                    rubricScore = obj.optInt("rubricScore", 70).coerceIn(0, 100),
+                    category = obj.optString("category", "Financial Check").ifBlank { "Financial Check" },
+                    rationale = obj.optString("rationale", "Reviewed against your current cashflow and goals."),
+                    nextAction = obj.optString("nextAction", "Review your monthly budget surplus before committing."),
+                    criteria = criteria
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Decision scoring timed out", e)
+            Result.failure(IllegalStateException("Decision evaluation timed out. Please try again."))
+        } catch (e: Exception) {
+            Log.e(TAG, "Decision scoring failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sortAndScoreItems(
+        focusArea: String,
+        itemsContext: String,
+        liveContext: String
+    ): Result<BatchSortScoreResult> {
+        return try {
+            val prompt = """
+                You are Stride's calibrated triage, sorting, categorization, and rubric scoring engine.
+                Sort and score the items below for focusArea="$focusArea" from highest impact/urgency to lowest.
+                For each item, preserve its exact itemId and title, assign a clean category, a priorityTier (P1 Critical, P2 High, P3 Steady, P4 Defer), a scorePercent (0-100), and a concise reason.
+
+                ITEMS TO SORT & SCORE:
+                $itemsContext
+
+                LIVE USER SNAPSHOT:
+                $liveContext
+            """.trimIndent()
+
+            val jsonString = runWithFallback(primaryBatchSortModel, fallbackBatchSortModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(prompt).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+            if (jsonString.isBlank()) {
+                return Result.failure(IllegalStateException("Model returned empty sort/score list."))
+            }
+            val obj = JSONObject(jsonString)
+            val arr = obj.optJSONArray("items")
+            val parsed = if (arr != null) {
+                (0 until arr.length()).mapNotNull { idx ->
+                    val item = arr.optJSONObject(idx) ?: return@mapNotNull null
+                    val title = item.optString("title").trim()
+                    if (title.isBlank()) null
+                    else SortedScoredItem(
+                        itemId = item.optString("itemId", "item_$idx"),
+                        title = title,
+                        itemType = item.optString("itemType", focusArea),
+                        assignedCategory = item.optString("assignedCategory", "General"),
+                        priorityTier = item.optString("priorityTier", "P2 High"),
+                        scorePercent = item.optInt("scorePercent", 65).coerceIn(0, 100),
+                        reason = item.optString("reason", "")
+                    )
+                }.sortedByDescending { it.scorePercent }
+            } else emptyList()
+
+            Result.success(
+                BatchSortScoreResult(
+                    headline = obj.optString("headline", "Prioritized $focusArea Ranking").ifBlank { "Prioritized Ranking" },
+                    items = parsed
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Batch sort/score timed out", e)
+            Result.failure(IllegalStateException("Sorting timed out. Please try again."))
+        } catch (e: Exception) {
+            Log.e(TAG, "Batch sort/score failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun analyzeDocumentStructured(
+        payload: PreparedDocumentPayload,
+        userQuestion: String?,
+        liveContext: String
+    ): Result<DocumentAnalysisResult> {
+        return try {
+            val promptInstruction = buildString {
+                appendLine("You are Stride Document Intelligence powered by Gemini 4 Hydrogen.")
+                appendLine("Analyze the uploaded ${payload.formatLabel} file named '${payload.fileName}'.")
+                appendLine("Summarize key points, extract structured data (amounts, dates, entities, KPIs, or action items), and answer the user's question strictly grounded in the file.")
+                if (!userQuestion.isNullOrBlank()) {
+                    appendLine("USER FOCUS QUESTION: $userQuestion")
+                }
+                appendLine("\nUSER STRIDE CONTEXT:\n$liveContext")
+            }
+
+            val promptContent = content {
+                if (payload.inlineBytes != null && !payload.inlineMimeType.isNullOrBlank()) {
+                    inlineData(payload.inlineBytes, payload.inlineMimeType)
+                }
+                if (!payload.extractedText.isNullOrBlank()) {
+                    text("FILE CONTENT (${payload.fileName} · ${payload.formatLabel}):\n${payload.extractedText}\n\n")
+                }
+                text(promptInstruction)
+            }
+
+            val jsonString = runWithFallback(
+                primary = primaryDocAnalysisModel,
+                fallback = fallbackDocAnalysisModel,
+                primaryTimeoutMs = 40_000L,
+                fallbackTimeoutMs = 35_000L
+            ) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(promptContent).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+            if (jsonString.isBlank()) {
+                return Result.failure(IllegalStateException("Model returned empty document analysis."))
+            }
+            val obj = JSONObject(jsonString)
+            val keyPointsArr = obj.optJSONArray("keyPoints")
+            val keyPoints = if (keyPointsArr != null) {
+                (0 until keyPointsArr.length()).mapNotNull { idx ->
+                    keyPointsArr.optString(idx).trim().takeIf { it.isNotEmpty() }
+                }
+            } else emptyList()
+
+            val dataArr = obj.optJSONArray("structuredData")
+            val structured = if (dataArr != null) {
+                (0 until dataArr.length()).mapNotNull { idx ->
+                    val item = dataArr.optJSONObject(idx) ?: return@mapNotNull null
+                    val label = item.optString("label").trim()
+                    val value = item.optString("value").trim()
+                    if (label.isBlank() || value.isBlank()) null
+                    else ExtractedDocMetric(label = label, value = value)
+                }
+            } else emptyList()
+
+            Result.success(
+                DocumentAnalysisResult(
+                    fileName = payload.fileName,
+                    formatLabel = payload.formatLabel,
+                    documentType = obj.optString("documentType", "${payload.formatLabel} Document"),
+                    summary = obj.optString("summary", "Document analyzed successfully."),
+                    keyPoints = keyPoints,
+                    structuredData = structured,
+                    suggestedAction = obj.optString("suggestedAction", "Ask follow-up questions in Stride AI chat.")
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Document analysis timed out", e)
+            Result.failure(IllegalStateException("Document analysis timed out. Please try again."))
+        } catch (e: Exception) {
+            Log.e(TAG, "Document analysis failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun smartSearchAndMatch(
+        query: String,
+        attachedBitmap: Bitmap?,
+        attachedAudioWav: ByteArray?,
+        indexContext: String
+    ): Result<SmartSearchResult> {
+        return try {
+            val isMultimodal = attachedBitmap != null || attachedAudioWav != null
+            val primary = if (isMultimodal) primarySmartSearchMultimodalModel else primarySmartSearchTextModel
+            val promptContent = content {
+                if (attachedBitmap != null) {
+                    image(attachedBitmap)
+                }
+                if (attachedAudioWav != null) {
+                    inlineData(attachedAudioWav, "audio/wav")
+                }
+                text(
+                    """
+                    You are Stride Smart Search & Match — a semantic and multimodal similarity matching engine.
+                    Given the user's query (and any attached image or voice audio), rank the most semantically related items from the user's Stride OS Index below.
+                    Understand synonyms, intent, and financial/life connections (e.g. "morning coffee" matches Java House transactions or Morning Routine habits; a photo of a laptop or textbook matches Electronics/Education goals).
+                    Assign a calibrated similarityPercent (0 to 100) and a brief matchReason. Return up to 8 strongest matches with similarityPercent >= 30.
+
+                    SEARCH QUERY: ${query.ifBlank { "Match this attached image or audio to my Stride goals, habits, budgets, or transactions." }}
+
+                    STRIDE OS INDEX:
+                    $indexContext
+                    """.trimIndent()
+                )
+            }
+
+            val jsonString = runWithFallback(
+                primary = primary,
+                fallback = fallbackSmartSearchModel,
+                primaryTimeoutMs = if (isMultimodal) 30_000L else 20_000L,
+                fallbackTimeoutMs = 30_000L
+            ) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(promptContent).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+            if (jsonString.isBlank()) {
+                return Result.failure(IllegalStateException("Model returned empty search matches."))
+            }
+            val obj = JSONObject(jsonString)
+            val arr = obj.optJSONArray("matches")
+            val hits = if (arr != null) {
+                (0 until arr.length()).mapNotNull { idx ->
+                    val item = arr.optJSONObject(idx) ?: return@mapNotNull null
+                    val title = item.optString("title").trim()
+                    if (title.isBlank()) null
+                    else SmartMatchHit(
+                        itemId = item.optString("itemId", "match_$idx"),
+                        itemKind = item.optString("itemKind", "Goal"),
+                        title = title,
+                        subtitle = item.optString("subtitle", ""),
+                        similarityPercent = item.optInt("similarityPercent", 60).coerceIn(0, 100),
+                        matchReason = item.optString("matchReason", ""),
+                        tabIndex = item.optInt("tabIndex", 0).coerceIn(0, 4)
+                    )
+                }.sortedByDescending { it.similarityPercent }
+            } else emptyList()
+
+            Result.success(
+                SmartSearchResult(
+                    querySummary = obj.optString("querySummary", "Semantic matches for your Stride OS"),
+                    matches = hits
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Smart search timed out", e)
+            Result.failure(IllegalStateException("Smart match timed out. Please try again."))
+        } catch (e: Exception) {
+            Log.e(TAG, "Smart search failed", e)
             Result.failure(e)
         }
     }

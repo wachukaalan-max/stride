@@ -4,8 +4,14 @@ import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AudioRecorderHelper
+import com.example.data.BatchSortScoreResult
+import com.example.data.DecisionScoreResult
+import com.example.data.DocumentAnalysisResult
+import com.example.data.DocumentTextExtractor
 import com.example.data.HabitCoachRecommendation
 import com.example.data.ParsedReceiptData
+import com.example.data.PreparedDocumentPayload
+import com.example.data.SmartSearchResult
 import com.example.data.StrideAiRepository
 import com.example.data.StrideDataRepository
 import com.example.model.AiMessageRecord
@@ -53,6 +59,35 @@ sealed interface ChatToolItem {
         override val createdAtMs: Long,
         val alerts: List<StrideAlert>
     ) : ChatToolItem
+
+    data class DecisionResult(
+        override val id: String,
+        override val createdAtMs: Long,
+        val question: String,
+        val state: UiState<DecisionScoreResult>
+    ) : ChatToolItem
+
+    data class SortScoreResult(
+        override val id: String,
+        override val createdAtMs: Long,
+        val focusArea: String,
+        val state: UiState<BatchSortScoreResult>
+    ) : ChatToolItem
+
+    data class DocumentResult(
+        override val id: String,
+        override val createdAtMs: Long,
+        val fileName: String,
+        val formatLabel: String,
+        val state: UiState<DocumentAnalysisResult>
+    ) : ChatToolItem
+
+    data class SmartMatchResult(
+        override val id: String,
+        override val createdAtMs: Long,
+        val queryLabel: String,
+        val state: UiState<SmartSearchResult>
+    ) : ChatToolItem
 }
 
 sealed interface ChatPendingAttachment {
@@ -68,8 +103,7 @@ sealed interface ChatPendingAttachment {
     data class Document(
         override val id: String,
         override val label: String,
-        val bytes: ByteArray,
-        val mimeType: String
+        val payload: PreparedDocumentPayload
     ) : ChatPendingAttachment
 }
 
@@ -126,6 +160,12 @@ class StrideAiViewModel(
     private val _habitCoachingState = MutableStateFlow<UiState<HabitCoachRecommendation>?>(null)
     val habitCoachingState: StateFlow<UiState<HabitCoachRecommendation>?> = _habitCoachingState.asStateFlow()
 
+    private val _smartSearchState = MutableStateFlow<UiState<SmartSearchResult>?>(null)
+    val smartSearchState: StateFlow<UiState<SmartSearchResult>?> = _smartSearchState.asStateFlow()
+
+    private val _activeDocumentPayload = MutableStateFlow<PreparedDocumentPayload?>(null)
+    val activeDocumentPayload: StateFlow<PreparedDocumentPayload?> = _activeDocumentPayload.asStateFlow()
+
     fun attachImage(bitmap: Bitmap, label: String) {
         _chatError.value = null
         _pendingAttachment.value = ChatPendingAttachment.Image(
@@ -145,16 +185,25 @@ class StrideAiViewModel(
             return
         }
         _chatError.value = null
+        val prepared = DocumentTextExtractor.prepare(bytes, mimeType, fileName)
+        _activeDocumentPayload.value = prepared
         _pendingAttachment.value = ChatPendingAttachment.Document(
             id = "att_${UUID.randomUUID()}",
-            label = fileName,
-            bytes = bytes,
-            mimeType = mimeType
+            label = "${prepared.fileName} (${prepared.formatLabel})",
+            payload = prepared
         )
     }
 
     fun clearPendingAttachment() {
         _pendingAttachment.value = null
+    }
+
+    fun clearActiveDocumentContext() {
+        _activeDocumentPayload.value = null
+    }
+
+    fun clearSmartSearchState() {
+        _smartSearchState.value = null
     }
 
     fun toggleDeepThinking() {
@@ -210,6 +259,7 @@ class StrideAiViewModel(
         val useSearch = overrideSearch ?: _searchGroundingEnabled.value
         _pendingAttachment.value = null
 
+        val docAttachment = (attachment as? ChatPendingAttachment.Document)?.payload ?: _activeDocumentPayload.value
         val savedUserText = when (attachment) {
             is ChatPendingAttachment.Image -> "[Photo: ${attachment.label}]\n$effectivePrompt"
             is ChatPendingAttachment.Document -> "[File: ${attachment.label}]\n$effectivePrompt"
@@ -236,8 +286,10 @@ class StrideAiViewModel(
                 deepThinking = useThinking,
                 enableSearch = useSearch,
                 attachedBitmap = (attachment as? ChatPendingAttachment.Image)?.bitmap,
-                attachedBytes = (attachment as? ChatPendingAttachment.Document)?.bytes,
-                attachedMimeType = (attachment as? ChatPendingAttachment.Document)?.mimeType,
+                attachedBytes = docAttachment?.inlineBytes,
+                attachedMimeType = docAttachment?.inlineMimeType,
+                attachedExtractedDocText = docAttachment?.extractedText,
+                attachedFileName = docAttachment?.fileName,
                 onChunk = { partial ->
                     _streamingReply.value = partial
                 }
@@ -480,5 +532,241 @@ class StrideAiViewModel(
                 onFailure = { UiState.Error(it.localizedMessage ?: "Failed to generate habit coaching.") }
             )
         }
+    }
+
+    fun evaluateDecisionInChat(
+        question: String,
+        data: StrideDashboardData
+    ) {
+        val clean = question.trim()
+        if (clean.isEmpty()) return
+        val itemId = "decide_${UUID.randomUUID()}"
+        val now = System.currentTimeMillis()
+        _toolTimeline.update {
+            it + ChatToolItem.DecisionResult(
+                id = itemId,
+                createdAtMs = now,
+                question = clean,
+                state = UiState.Loading
+            )
+        }
+        viewModelScope.launch {
+            val res = aiRepo.evaluateDecisionAndScore(
+                question = clean,
+                liveContext = data.buildLiveAiContext()
+            )
+            val uiRes = res.fold(
+                onSuccess = { UiState.Success(it) },
+                onFailure = { UiState.Error(it.localizedMessage ?: "Decision evaluation failed.") }
+            )
+            _toolTimeline.update { list ->
+                list.map { item ->
+                    if (item.id == itemId && item is ChatToolItem.DecisionResult) {
+                        item.copy(state = uiRes)
+                    } else item
+                }
+            }
+        }
+    }
+
+    fun sortAndScoreInChat(
+        focusArea: String,
+        data: StrideDashboardData
+    ) {
+        val itemId = "sort_${UUID.randomUUID()}"
+        val now = System.currentTimeMillis()
+        val itemsContext = buildSortItemsContext(focusArea, data)
+        _toolTimeline.update {
+            it + ChatToolItem.SortScoreResult(
+                id = itemId,
+                createdAtMs = now,
+                focusArea = focusArea,
+                state = UiState.Loading
+            )
+        }
+        viewModelScope.launch {
+            val res = aiRepo.sortAndScoreItems(
+                focusArea = focusArea,
+                itemsContext = itemsContext,
+                liveContext = data.buildLiveAiContext()
+            )
+            val uiRes = res.fold(
+                onSuccess = { UiState.Success(it) },
+                onFailure = { UiState.Error(it.localizedMessage ?: "Sorting and scoring failed.") }
+            )
+            _toolTimeline.update { list ->
+                list.map { item ->
+                    if (item.id == itemId && item is ChatToolItem.SortScoreResult) {
+                        item.copy(state = uiRes)
+                    } else item
+                }
+            }
+        }
+    }
+
+    fun analyzeDocumentInChat(
+        payload: PreparedDocumentPayload,
+        question: String?,
+        data: StrideDashboardData
+    ) {
+        _activeDocumentPayload.value = payload
+        val itemId = "doc_${UUID.randomUUID()}"
+        val now = System.currentTimeMillis()
+        _toolTimeline.update {
+            it + ChatToolItem.DocumentResult(
+                id = itemId,
+                createdAtMs = now,
+                fileName = payload.fileName,
+                formatLabel = payload.formatLabel,
+                state = UiState.Loading
+            )
+        }
+        viewModelScope.launch {
+            val res = aiRepo.analyzeDocumentStructured(
+                payload = payload,
+                userQuestion = question,
+                liveContext = data.buildLiveAiContext()
+            )
+            val uiRes = res.fold(
+                onSuccess = { UiState.Success(it) },
+                onFailure = { UiState.Error(it.localizedMessage ?: "Document analysis failed.") }
+            )
+            _toolTimeline.update { list ->
+                list.map { item ->
+                    if (item.id == itemId && item is ChatToolItem.DocumentResult) {
+                        item.copy(state = uiRes)
+                    } else item
+                }
+            }
+        }
+    }
+
+    fun runSmartMatchInChat(
+        query: String,
+        attachedBitmap: Bitmap?,
+        data: StrideDashboardData
+    ) {
+        val label = when {
+            query.isNotBlank() && attachedBitmap != null -> "$query (+ attached photo)"
+            query.isNotBlank() -> query
+            attachedBitmap != null -> "Visual similarity match from photo"
+            else -> "High-synergy items in my Stride OS"
+        }
+        val itemId = "match_${UUID.randomUUID()}"
+        val now = System.currentTimeMillis()
+        _toolTimeline.update {
+            it + ChatToolItem.SmartMatchResult(
+                id = itemId,
+                createdAtMs = now,
+                queryLabel = label,
+                state = UiState.Loading
+            )
+        }
+        viewModelScope.launch {
+            val res = aiRepo.smartSearchAndMatch(
+                query = query,
+                attachedBitmap = attachedBitmap,
+                attachedAudioWav = null,
+                indexContext = buildSemanticIndex(data)
+            )
+            val uiRes = res.fold(
+                onSuccess = { UiState.Success(it) },
+                onFailure = { UiState.Error(it.localizedMessage ?: "Smart match failed.") }
+            )
+            _toolTimeline.update { list ->
+                list.map { item ->
+                    if (item.id == itemId && item is ChatToolItem.SmartMatchResult) {
+                        item.copy(state = uiRes)
+                    } else item
+                }
+            }
+        }
+    }
+
+    fun runSmartSearch(
+        query: String,
+        attachedBitmap: Bitmap?,
+        attachedAudioWav: ByteArray?,
+        data: StrideDashboardData
+    ) {
+        if (_smartSearchState.value is UiState.Loading) return
+        viewModelScope.launch {
+            _smartSearchState.value = UiState.Loading
+            val res = aiRepo.smartSearchAndMatch(
+                query = query,
+                attachedBitmap = attachedBitmap,
+                attachedAudioWav = attachedAudioWav,
+                indexContext = buildSemanticIndex(data)
+            )
+            _smartSearchState.value = res.fold(
+                onSuccess = { UiState.Success(it) },
+                onFailure = { UiState.Error(it.localizedMessage ?: "Smart search failed.") }
+            )
+        }
+    }
+
+    fun scoreSmsBatchWithAi(
+        smsSummary: String,
+        data: StrideDashboardData,
+        onResult: (Result<BatchSortScoreResult>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = aiRepo.sortAndScoreItems(
+                focusArea = "SMS Transactions Categorization & Budget Fit",
+                itemsContext = smsSummary,
+                liveContext = data.buildLiveAiContext()
+            )
+            onResult(res)
+        }
+    }
+
+    private fun buildSortItemsContext(focusArea: String, data: StrideDashboardData): String {
+        val sb = StringBuilder()
+        if (focusArea.contains("Goal", ignoreCase = true) || focusArea.contains("All", ignoreCase = true)) {
+            data.goals.forEach { g ->
+                sb.appendLine("[Goal id=${g.id}] ${g.title} | cat=${g.category} | priority=${g.priority} | progress=${g.progressPercent}% vs expected=${g.expectedPercent}% | due=${g.deadlineIso}")
+            }
+        }
+        if (focusArea.contains("Habit", ignoreCase = true) || focusArea.contains("All", ignoreCase = true)) {
+            data.habits.forEach { h ->
+                sb.appendLine("[Habit id=${h.id}] ${h.title} | routine=${h.routine} | streak=${h.streak}d | doneCount=${h.completedDates.size}")
+            }
+        }
+        if (focusArea.contains("Transaction", ignoreCase = true) || focusArea.contains("Spend", ignoreCase = true) || focusArea.contains("All", ignoreCase = true)) {
+            data.transactions.take(15).forEach { tx ->
+                sb.appendLine("[Transaction id=${tx.id}] ${tx.title} | type=${tx.txType} | cat=${tx.category} | amt=${data.formatMoney(tx.amountCents)} | date=${tx.dateIso}")
+            }
+        }
+        if (sb.isBlank()) {
+            sb.appendLine("No existing items yet; suggest 3 starter 2027 priorities to create.")
+        }
+        return sb.toString()
+    }
+
+    private fun buildSemanticIndex(data: StrideDashboardData): String {
+        val sb = StringBuilder()
+        data.goals.forEach { g ->
+            sb.appendLine("Goal|id=${g.id}|tab=1|title=${g.title}|sub=${g.category} · ${g.progressPercent}% (${g.priority})")
+        }
+        data.transactions.take(30).forEach { tx ->
+            sb.appendLine("Transaction|id=${tx.id}|tab=2|title=${tx.title}|sub=${tx.category} · ${tx.txType} · ${data.formatMoney(tx.amountCents)} · ${tx.dateIso}")
+        }
+        data.habits.forEach { h ->
+            sb.appendLine("Habit|id=${h.id}|tab=3|title=${h.title}|sub=${h.routine} · ${h.streak}d streak")
+        }
+        data.budgets.forEach { b ->
+            val spent = data.budgetSpendByCategory[b.category] ?: 0L
+            sb.appendLine("Budget|id=${b.id}|tab=2|title=${b.category} Budget|sub=${data.formatMoney(spent)} / ${data.formatMoney(b.limitCents)}")
+        }
+        data.accounts.forEach { a ->
+            sb.appendLine("Account|id=${a.id}|tab=2|title=${a.name}|sub=${a.accountType} · ${data.formatMoney(a.balanceCents)}")
+        }
+        data.assets.forEach { a ->
+            sb.appendLine("Asset|id=${a.id}|tab=2|title=${a.name}|sub=${a.category} · ${data.formatMoney(a.valueCents)}")
+        }
+        if (sb.isBlank()) {
+            sb.appendLine("No items saved yet in Stride OS.")
+        }
+        return sb.toString()
     }
 }

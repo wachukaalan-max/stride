@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TrackChanges
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -72,12 +73,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.WallpaperPreferenceStore
 import com.example.firebase.signOut
 import com.example.model.BudgetCategory
 import com.example.model.LivingGoal
@@ -107,6 +110,7 @@ import com.example.ui.sheets.SearchStrideSheetContent
 import com.example.ui.sheets.SettingsSheetContent
 import com.example.ui.sheets.SmsParserSheetContent
 import com.example.ui.sheets.UpsertBudgetSheetContent
+import com.example.ui.sheets.WallpaperStudioSheetContent
 import com.example.ui.sheets.WeeklyReportSheetContent
 import com.example.ui.theme.StrideColors
 import com.example.viewmodel.StrideAiViewModel
@@ -134,6 +138,7 @@ sealed interface ActiveSheet {
     data object AddLiability : ActiveSheet
     data object WeeklyReport : ActiveSheet
     data object SmsParser : ActiveSheet
+    data object WallpaperStudio : ActiveSheet
     data class AddTransaction(
         val initialType: String,
         val prefillMerchant: String = "",
@@ -160,6 +165,10 @@ fun StrideAppShell(
     var currentTabName by rememberSaveable { mutableStateOf(StrideTab.HOME.name) }
     val currentTab = StrideTab.valueOf(currentTabName)
     var activeSheet by remember { mutableStateOf<ActiveSheet?>(null) }
+
+    val context = LocalContext.current
+    WallpaperPreferenceStore.ensureInitialized(context)
+    val hasTriedNewWallpaper by WallpaperPreferenceStore.hasTriedNewFlow.collectAsStateWithLifecycle()
 
     val toastMsg by mainViewModel.toastMessage.collectAsStateWithLifecycle()
     val isRefreshingFx by mainViewModel.isRefreshingFx.collectAsStateWithLifecycle()
@@ -254,6 +263,8 @@ fun StrideAppShell(
                         StrideTopHeader(
                             displayName = data.profile?.displayName ?: "Alan",
                             alertCount = data.alerts.size,
+                            showWallpaperNewBadge = !hasTriedNewWallpaper,
+                            onWallpaperClick = { activeSheet = ActiveSheet.WallpaperStudio },
                             onAlertsClick = { activeSheet = ActiveSheet.Alerts },
                             onSearchClick = { activeSheet = ActiveSheet.Search },
                             onSettingsClick = { activeSheet = ActiveSheet.Settings }
@@ -356,6 +367,9 @@ fun StrideAppShell(
                                 data = data,
                                 aiViewModel = aiViewModel,
                                 onOpenWeeklyReport = { activeSheet = ActiveSheet.WeeklyReport },
+                                onNavigateToTab = { idx ->
+                                    currentTabName = StrideTab.entries.getOrElse(idx) { StrideTab.HOME }.name
+                                },
                                 onApplyParsedReceipt = { merchant, amount, category, txType ->
                                     activeSheet = ActiveSheet.AddTransaction(
                                         initialType = txType,
@@ -388,6 +402,7 @@ fun StrideAppShell(
 
                     is ActiveSheet.Search -> SearchStrideSheetContent(
                         data = data,
+                        aiViewModel = aiViewModel,
                         onDismiss = { activeSheet = null },
                         onNavigateToTab = { idx ->
                             currentTabName = StrideTab.entries.getOrElse(idx) { StrideTab.HOME }.name
@@ -510,10 +525,15 @@ fun StrideAppShell(
 
                     is ActiveSheet.SmsParser -> SmsParserSheetContent(
                         data = data,
+                        aiViewModel = aiViewModel,
                         onDismiss = { activeSheet = null },
                         onAutoLogBatch = { items, acc ->
                             mainViewModel.recordParsedSmsTransactions(items, acc, data)
                         }
+                    )
+
+                    is ActiveSheet.WallpaperStudio -> WallpaperStudioSheetContent(
+                        onDismiss = { activeSheet = null }
                     )
                 }
             }
@@ -533,6 +553,8 @@ fun StrideAppShell(
 private fun StrideTopHeader(
     displayName: String,
     alertCount: Int,
+    showWallpaperNewBadge: Boolean,
+    onWallpaperClick: () -> Unit,
     onAlertsClick: () -> Unit,
     onSearchClick: () -> Unit,
     onSettingsClick: () -> Unit
@@ -640,16 +662,47 @@ private fun StrideTopHeader(
                 Text(
                     text = greeting,
                     style = MaterialTheme.typography.bodySmall,
-                    color = StrideColors.TextSecondary
+                    color = StrideColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box {
                 LiquidSubCard(
-                    modifier = Modifier.size(40.dp).testTag("header_alerts_button"),
-                    cornerRadius = 14.dp,
+                    modifier = Modifier.size(38.dp).testTag("header_wallpaper_button"),
+                    cornerRadius = 13.dp,
+                    borderColor = if (showWallpaperNewBadge) StrideColors.StrideEmerald.copy(alpha = 0.55f) else StrideColors.GlassBorderSubtle,
+                    onClick = onWallpaperClick
+                ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Wallpaper,
+                            contentDescription = "Try New Live Wallpaper",
+                            tint = if (showWallpaperNewBadge) StrideColors.StrideMint else StrideColors.TextPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                if (showWallpaperNewBadge) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 2.dp, y = (-2).dp)
+                            .size(9.dp)
+                            .alpha(dotAlpha)
+                            .clip(CircleShape)
+                            .background(StrideColors.StrideEmerald)
+                    )
+                }
+            }
+
+            Box {
+                LiquidSubCard(
+                    modifier = Modifier.size(38.dp).testTag("header_alerts_button"),
+                    cornerRadius = 13.dp,
                     onClick = onAlertsClick
                 ) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -657,7 +710,7 @@ private fun StrideTopHeader(
                             imageVector = Icons.Rounded.Notifications,
                             contentDescription = "Alerts",
                             tint = StrideColors.TextPrimary,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -674,8 +727,8 @@ private fun StrideTopHeader(
             }
 
             LiquidSubCard(
-                modifier = Modifier.size(40.dp).testTag("header_search_button"),
-                cornerRadius = 14.dp,
+                modifier = Modifier.size(38.dp).testTag("header_search_button"),
+                cornerRadius = 13.dp,
                 onClick = onSearchClick
             ) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -683,14 +736,14 @@ private fun StrideTopHeader(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = "Search Stride",
                         tint = StrideColors.TextPrimary,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
             LiquidSubCard(
-                modifier = Modifier.size(40.dp).testTag("header_settings_button"),
-                cornerRadius = 14.dp,
+                modifier = Modifier.size(38.dp).testTag("header_settings_button"),
+                cornerRadius = 13.dp,
                 onClick = onSettingsClick
             ) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -698,7 +751,7 @@ private fun StrideTopHeader(
                         imageVector = Icons.Rounded.Settings,
                         contentDescription = "Settings",
                         tint = StrideColors.TextPrimary,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

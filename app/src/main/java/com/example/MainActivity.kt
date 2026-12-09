@@ -131,7 +131,7 @@ private fun AuthenticatedStrideHost(
 
     val retryCounter = remember(appContext, isLocalVaultMode, uid) { mutableIntStateOf(0) }
     val dataRepoResult by produceState<Result<StrideDataRepository>?>(
-        initialValue = null,
+        null,
         appContext,
         isLocalVaultMode,
         uid,

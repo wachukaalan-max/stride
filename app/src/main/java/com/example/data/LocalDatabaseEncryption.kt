@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.database.Cursor
+import net.zetetic.database.DatabaseErrorHandler
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import java.io.File
 
@@ -33,16 +34,18 @@ internal object LocalDatabaseEncryption {
             return
         }
 
-        if (isHealthyEncryptedDatabase(database, passphrase)) {
-            backup.delete()
-            temporary.delete()
-            return
-        }
-
-        // If a previous run installed a bad/incomplete encrypted file, restore its source copy.
-        if (backup.exists()) {
-            check(database.delete()) { "Unable to remove an incomplete encrypted database." }
-            check(backup.renameTo(database)) { "Unable to restore the original local database." }
+        if (!hasPlaintextSqliteHeader(database)) {
+            if (isHealthyEncryptedDatabase(database, passphrase)) {
+                backup.delete()
+                temporary.delete()
+                return
+            }
+            if (backup.exists()) {
+                check(database.delete()) { "Unable to remove an incomplete encrypted database." }
+                check(backup.renameTo(database)) { "Unable to restore the original local database." }
+            } else {
+                error("The local database is neither a recognized plaintext SQLite file nor a valid encrypted database. Original data was left untouched.")
+            }
         }
 
         check(temporary.delete() || !temporary.exists()) {
@@ -86,15 +89,15 @@ internal object LocalDatabaseEncryption {
             sourceFile,
             ByteArray(0),
             null,
-            null,
+            NO_OP_ERROR_HANDLER,
             null
         )
         try {
             val schemaVersion = source.version
-            val keyLiteral = "x'${passphrase.toHex()}'"
+            val keyLiteral = passphrase.toString(Charsets.UTF_8).replace("'", "''")
             val escapedPath = encryptedFile.absolutePath.replace("'", "''")
             source.rawExecSQL(
-                "ATTACH DATABASE '$escapedPath' AS $ENCRYPTED_ALIAS KEY \"$keyLiteral\""
+                "ATTACH DATABASE '$escapedPath' AS $ENCRYPTED_ALIAS KEY '$keyLiteral'"
             )
             try {
                 source.rawExecSQL("SELECT sqlcipher_export('$ENCRYPTED_ALIAS')")
@@ -110,7 +113,7 @@ internal object LocalDatabaseEncryption {
     private fun isHealthyEncryptedDatabase(file: File, passphrase: ByteArray): Boolean {
         if (!file.exists() || file.length() == 0L) return false
         val database = try {
-            SQLiteDatabase.openOrCreateDatabase(file, passphrase, null, null, null)
+            SQLiteDatabase.openOrCreateDatabase(file, passphrase, null, NO_OP_ERROR_HANDLER, null)
         } catch (_: Exception) {
             return false
         }
@@ -126,11 +129,14 @@ internal object LocalDatabaseEncryption {
         }
     }
 
-    private fun ByteArray.toHex(): String = buildString(size * 2) {
-        for (byte in this@toHex) {
-            val value = byte.toInt() and 0xff
-            append(HEX_DIGITS[value ushr 4])
-            append(HEX_DIGITS[value and 0x0f])
+    private fun hasPlaintextSqliteHeader(file: File): Boolean {
+        if (!file.exists() || file.length() < SQLITE_HEADER.length) return false
+        return file.inputStream().buffered().use { input ->
+            val header = ByteArray(SQLITE_HEADER.length)
+            input.read(header) == header.size && String(header, Charsets.US_ASCII) == SQLITE_HEADER
         }
     }
+
+    private val NO_OP_ERROR_HANDLER = DatabaseErrorHandler { _, _ -> }
+    private const val SQLITE_HEADER = "SQLite format 3\\u0000"
 }

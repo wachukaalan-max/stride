@@ -13,7 +13,6 @@ import java.io.File
 internal object LocalDatabaseEncryption {
     private const val DATABASE_NAME = "stride_local_vault.db"
     private const val ENCRYPTED_ALIAS = "stride_encrypted"
-    private const val HEX_DIGITS = "0123456789abcdef"
 
     @Synchronized
     fun prepare(context: Context, passphrase: ByteArray) {
@@ -93,6 +92,16 @@ internal object LocalDatabaseEncryption {
             null
         )
         try {
+            source.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { cursor ->
+                check(cursor.moveToFirst() && cursor.getInt(0) == 0) {
+                    "Unable to checkpoint the existing local database before encryption."
+                }
+            }
+            source.rawQuery("PRAGMA journal_mode=DELETE", null).use { cursor ->
+                check(cursor.moveToFirst() && cursor.getString(0).equals("delete", ignoreCase = true)) {
+                    "Unable to close the legacy database journal before encryption."
+                }
+            }
             val schemaVersion = source.version
             val keyLiteral = passphrase.toString(Charsets.UTF_8).replace("'", "''")
             val escapedPath = encryptedFile.absolutePath.replace("'", "''")
@@ -131,10 +140,18 @@ internal object LocalDatabaseEncryption {
 
     private fun hasPlaintextSqliteHeader(file: File): Boolean {
         if (!file.exists() || file.length() < SQLITE_HEADER.length) return false
-        return file.inputStream().buffered().use { input ->
-            val header = ByteArray(SQLITE_HEADER.length)
-            input.read(header) == header.size && String(header, Charsets.US_ASCII) == SQLITE_HEADER
-        }
+        return runCatching {
+            file.inputStream().buffered().use { input ->
+                val header = ByteArray(SQLITE_HEADER.length)
+                var offset = 0
+                while (offset < header.size) {
+                    val count = input.read(header, offset, header.size - offset)
+                    if (count < 0) return@use false
+                    offset += count
+                }
+                String(header, Charsets.US_ASCII) == SQLITE_HEADER
+            }
+        }.getOrDefault(false)
     }
 
     private val NO_OP_ERROR_HANDLER = DatabaseErrorHandler { _, _ -> }

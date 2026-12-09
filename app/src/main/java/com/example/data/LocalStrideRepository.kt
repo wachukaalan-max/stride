@@ -320,7 +320,7 @@ class LocalStrideRepository(
     }
 
     override suspend fun deleteAccount(accountId: String): Result<Unit> = runCatching {
-        dao.deleteAccount(accountId)
+        dao.deleteAccount(accountId, localUserId)
     }
 
     override suspend fun addAsset(name: String, category: String, valueCents: Long): Result<Unit> = runCatching {
@@ -339,7 +339,7 @@ class LocalStrideRepository(
     }
 
     override suspend fun deleteAsset(assetId: String): Result<Unit> = runCatching {
-        dao.deleteAsset(assetId)
+        dao.deleteAsset(assetId, localUserId)
     }
 
     override suspend fun addLiability(name: String, category: String, balanceCents: Long): Result<Unit> = runCatching {
@@ -358,7 +358,7 @@ class LocalStrideRepository(
     }
 
     override suspend fun deleteLiability(liabilityId: String): Result<Unit> = runCatching {
-        dao.deleteLiability(liabilityId)
+        dao.deleteLiability(liabilityId, localUserId)
     }
 
     override suspend fun upsertBudget(existingBudgetId: String?, category: String, limitCents: Long): Result<Unit> = runCatching {
@@ -404,7 +404,7 @@ class LocalStrideRepository(
                 )
             )
             if (account != null && account.id.isNotBlank()) {
-                val current = dao.getAccountById(account.id)
+                val current = dao.getAccountById(account.id, localUserId)
                 if (current != null) {
                     val delta = when (txType) {
                         "income" -> amountCents
@@ -416,7 +416,7 @@ class LocalStrideRepository(
                 }
             }
             if (txType == "savings" && destinationAccount != null && destinationAccount.id.isNotBlank() && destinationAccount.id != account?.id) {
-                val dest = dao.getAccountById(destinationAccount.id)
+                val dest = dao.getAccountById(destinationAccount.id, localUserId)
                 if (dest != null) {
                     dao.upsertAccount(dest.copy(balanceCents = dest.balanceCents + amountCents))
                 }
@@ -531,7 +531,7 @@ class LocalStrideRepository(
     }
 
     override suspend fun deleteGoal(goalId: String): Result<Unit> = runCatching {
-        dao.deleteGoal(goalId)
+        dao.deleteGoal(goalId, localUserId)
     }
 
     override suspend fun addHabit(title: String, routine: String): Result<Unit> = runCatching {
@@ -572,7 +572,7 @@ class LocalStrideRepository(
     }
 
     override suspend fun deleteHabit(habitId: String): Result<Unit> = runCatching {
-        dao.deleteHabit(habitId)
+        dao.deleteHabit(habitId, localUserId)
     }
 
     override suspend fun saveAiMessage(
@@ -598,7 +598,7 @@ class LocalStrideRepository(
 
     override suspend fun clearAiHistory(messageIds: List<String>): Result<Unit> = runCatching {
         if (messageIds.isNotEmpty()) {
-            dao.deleteAiMessagesByIds(messageIds)
+            dao.deleteAiMessagesByIds(messageIds, localUserId)
         }
     }
 

@@ -36,7 +36,7 @@ class LocalDatabaseEncryptionTest {
 
         LocalDatabaseEncryption.prepare(context, passphrase, databaseName)
 
-        val header = file.inputStream().buffered().use { input -> ByteArray(16).also(input::read) }
+        val header = file.inputStream().buffered().use { input -> ByteArray(16).also { input.read(it) } }
         assertNotEquals("SQLite format 3\u0000", String(header, Charsets.US_ASCII))
         assertFalse("Plaintext backup should be removed after successful verification", backup.exists())
         assertFalse("Temporary migration file should be removed", temporary.exists())

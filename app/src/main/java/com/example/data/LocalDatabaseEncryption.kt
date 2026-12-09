@@ -35,8 +35,12 @@ internal object LocalDatabaseEncryption {
 
         if (!hasPlaintextSqliteHeader(database)) {
             if (isHealthyEncryptedDatabase(database, passphrase)) {
-                backup.delete()
-                temporary.delete()
+                check(!backup.exists() || backup.delete()) {
+                    "Encrypted database is ready, but the plaintext migration backup could not be removed."
+                }
+                check(temporary.delete() || !temporary.exists()) {
+                    "Unable to remove an incomplete encrypted migration file."
+                }
                 return
             }
             if (backup.exists()) {
@@ -63,14 +67,18 @@ internal object LocalDatabaseEncryption {
             "Unable to preserve the original database before installing the encrypted copy."
         }
         if (!temporary.renameTo(database)) {
-            backup.renameTo(database)
+            check(backup.renameTo(database)) {
+                "Unable to install the encrypted database and unable to restore the original database."
+            }
             temporary.delete()
             error("Unable to install the encrypted database; the original database was restored.")
         }
 
         if (!isHealthyEncryptedDatabase(database, passphrase)) {
-            database.delete()
-            backup.renameTo(database)
+            check(database.delete()) { "Encrypted database verification failed and could not be removed." }
+            check(backup.renameTo(database)) {
+                "Encrypted database verification failed and the original database could not be restored."
+            }
             error("Encrypted database verification failed; the original database was restored.")
         }
 

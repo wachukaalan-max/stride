@@ -42,7 +42,7 @@ class LocalDatabaseEncryptionTest {
         backup.delete()
         temporary.delete()
 
-        val plaintext = FrameworkSQLiteDatabase.openOrCreateDatabase(file, null)
+        val plaintext = FrameworkSQLiteDatabase.openOrCreateDatabase(file.absolutePath, null)
         plaintext.execSQL("CREATE TABLE migration_probe (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
         plaintext.execSQL("INSERT INTO migration_probe (id, value) VALUES (1, 'preserved')")
         plaintext.version = 7

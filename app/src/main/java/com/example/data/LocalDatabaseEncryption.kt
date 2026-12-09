@@ -15,12 +15,16 @@ internal object LocalDatabaseEncryption {
     private const val ENCRYPTED_ALIAS = "stride_encrypted"
 
     @Synchronized
-    fun prepare(context: Context, passphrase: ByteArray) {
+    fun prepare(
+        context: Context,
+        passphrase: ByteArray,
+        databaseName: String = DATABASE_NAME
+    ) {
         System.loadLibrary("sqlcipher")
 
-        val database = context.getDatabasePath(DATABASE_NAME)
-        val backup = File(database.parentFile, "$DATABASE_NAME.plaintext-backup")
-        val temporary = File(database.parentFile, "$DATABASE_NAME.encrypted-tmp")
+        val database = context.getDatabasePath(databaseName)
+        val backup = File(database.parentFile, "$databaseName.plaintext-backup")
+        val temporary = File(database.parentFile, "$databaseName.encrypted-tmp")
 
         if (backup.exists() && !database.exists()) {
             check(backup.renameTo(database)) {

@@ -155,5 +155,5 @@ internal object LocalDatabaseEncryption {
     }
 
     private val NO_OP_ERROR_HANDLER = DatabaseErrorHandler { _, _ -> }
-    private const val SQLITE_HEADER = "SQLite format 3\\u0000"
+    private const val SQLITE_HEADER = "SQLite format 3\u0000"
 }

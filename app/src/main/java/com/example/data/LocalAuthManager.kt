@@ -12,7 +12,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import java.security.MessageDigest
 import java.security.SecureRandom
 
 private val Context.localAuthStore by preferencesDataStore(name = "stride_local_vault_auth")
@@ -92,8 +91,13 @@ class LocalAuthManager(private val context: Context) {
         }
         val salt = prefs[keySalt].orEmpty()
         val expectedHash = prefs[keyPinHash].orEmpty()
-        val candidateHash = hashSecret(salt, pin.trim())
-        if (MessageDigest.isEqual(expectedHash.toByteArray(), candidateHash.toByteArray())) {
+        if (LocalSecretHasher.verify(salt, pin.trim(), expectedHash)) {
+            // Upgrade legacy SHA-256 vaults only after the user proves knowledge of the PIN.
+            if (LocalSecretHasher.isLegacy(expectedHash)) {
+                context.localAuthStore.edit { editPrefs ->
+                    editPrefs[keyPinHash] = LocalSecretHasher.hash(salt, pin.trim())
+                }
+            }
             val uid = prefs[keyLocalUid] ?: "local_device_user"
             _unlockedUid.value = uid
             return Result.success(uid)
@@ -115,13 +119,13 @@ class LocalAuthManager(private val context: Context) {
         }
         val salt = prefs[keySalt].orEmpty()
         val inputNormalized = recoveryAnswerOrCode.trim()
-        val answerCandidate = hashSecret(salt, inputNormalized.lowercase())
-        val codeCandidate = hashSecret(salt, inputNormalized.uppercase())
         val storedAnswerHash = prefs[keyRecoveryAnswerHash].orEmpty()
         val storedCodeHash = prefs[keyRecoveryCodeHash].orEmpty()
 
-        val matchesAnswer = MessageDigest.isEqual(storedAnswerHash.toByteArray(), answerCandidate.toByteArray())
-        val matchesCode = MessageDigest.isEqual(storedCodeHash.toByteArray(), codeCandidate.toByteArray())
+        val normalizedAnswer = inputNormalized.lowercase()
+        val normalizedCode = inputNormalized.uppercase()
+        val matchesAnswer = LocalSecretHasher.verify(salt, normalizedAnswer, storedAnswerHash)
+        val matchesCode = LocalSecretHasher.verify(salt, normalizedCode, storedCodeHash)
         if (!matchesAnswer && !matchesCode) {
             return Result.failure(IllegalArgumentException("Recovery answer or backup code did not match."))
         }
@@ -129,6 +133,13 @@ class LocalAuthManager(private val context: Context) {
         val newPinHash = hashSecret(salt, cleanNewPin)
         context.localAuthStore.edit { editPrefs ->
             editPrefs[keyPinHash] = newPinHash
+            // Re-hash the recovery factor that was just successfully presented.
+            if (matchesAnswer) {
+                editPrefs[keyRecoveryAnswerHash] = hashSecret(salt, normalizedAnswer)
+            }
+            if (matchesCode) {
+                editPrefs[keyRecoveryCodeHash] = hashSecret(salt, normalizedCode)
+            }
         }
         val uid = prefs[keyLocalUid] ?: "local_device_user"
         _unlockedUid.value = uid
@@ -138,7 +149,7 @@ class LocalAuthManager(private val context: Context) {
     suspend fun signInDemoWithPin(pin: String): Result<String> {
         val clean = pin.trim()
         if (clean != DEMO_PIN && !clean.equals(DEMO_RECOVERY_CODE, ignoreCase = true)) {
-            return Result.failure(IllegalArgumentException("Incorrect Demo PIN. Use PIN $DEMO_PIN or key $DEMO_RECOVERY_CODE."))
+            return Result.failure(IllegalArgumentException("Incorrect demo sign-in details."))
         }
         DemoAccountSeeder.ensureDemoSeeded(context, forceReset = false)
         _unlockedUid.value = DEMO_UID
@@ -155,11 +166,8 @@ class LocalAuthManager(private val context: Context) {
         _unlockedUid.value = null
     }
 
-    private fun hashSecret(saltB64: String, secret: String): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val bytes = digest.digest("$saltB64:$secret".toByteArray(Charsets.UTF_8))
-        return bytes.joinToString("") { "%02x".format(it) }
-    }
+    private fun hashSecret(saltB64: String, secret: String): String =
+        LocalSecretHasher.hash(saltB64, secret)
 
     private fun generateRecoveryCode(): String {
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"

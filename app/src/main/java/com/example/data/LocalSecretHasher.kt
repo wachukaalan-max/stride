@@ -1,7 +1,7 @@
 package com.example.data
 
 import java.security.MessageDigest
-import java.util.Base64
+import android.util.Base64
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
@@ -18,7 +18,7 @@ internal object LocalSecretHasher {
     private const val PBKDF2_SHA1 = "PBKDF2WithHmacSHA1"
 
     fun hash(saltBase64: String, secret: String): String {
-        val salt = Base64.getDecoder().decode(saltBase64)
+        val salt = Base64.decode(saltBase64, Base64.NO_WRAP)
         val algorithm = availableAlgorithm()
         val spec = PBEKeySpec(secret.toCharArray(), salt, ITERATIONS, KEY_BITS)
         val derived = try {
@@ -26,7 +26,7 @@ internal object LocalSecretHasher {
         } finally {
             spec.clearPassword()
         }
-        return "pbkdf2${algorithm.removePrefix("PBKDF2WithHmac").lowercase()}:${ITERATIONS}:${Base64.getEncoder().encodeToString(derived)}"
+        return "pbkdf2${algorithm.removePrefix("PBKDF2WithHmac").lowercase()}:${ITERATIONS}:${Base64.encodeToString(derived, Base64.NO_WRAP)}"
             .also { derived.fill(0) }
     }
 
@@ -48,7 +48,7 @@ internal object LocalSecretHasher {
         }
         val iterations = parts[1].toIntOrNull()?.takeIf { it in 100_000..1_000_000 } ?: return false
         val expected = try {
-            Base64.getDecoder().decode(parts[2])
+            Base64.decode(parts[2], Base64.NO_WRAP)
         } catch (_: IllegalArgumentException) {
             return false
         }

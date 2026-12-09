@@ -1,0 +1,136 @@
+package com.example.data
+
+import android.content.Context
+import android.database.Cursor
+import net.zetetic.database.sqlcipher.SQLiteDatabase
+import java.io.File
+
+/**
+ * One-time, crash-recoverable conversion of the legacy plaintext Room file to SQLCipher.
+ * The plaintext source is retained until the encrypted copy passes an integrity check.
+ */
+internal object LocalDatabaseEncryption {
+    private const val DATABASE_NAME = "stride_local_vault.db"
+    private const val ENCRYPTED_ALIAS = "stride_encrypted"
+    private const val HEX_DIGITS = "0123456789abcdef"
+
+    @Synchronized
+    fun prepare(context: Context, passphrase: ByteArray) {
+        System.loadLibrary("sqlcipher")
+
+        val database = context.getDatabasePath(DATABASE_NAME)
+        val backup = File(database.parentFile, "$DATABASE_NAME.plaintext-backup")
+        val temporary = File(database.parentFile, "$DATABASE_NAME.encrypted-tmp")
+
+        if (backup.exists() && !database.exists()) {
+            check(backup.renameTo(database)) {
+                "Unable to restore the local database after an interrupted encryption migration."
+            }
+        }
+
+        if (!database.exists()) {
+            temporary.delete()
+            return
+        }
+
+        if (isHealthyEncryptedDatabase(database, passphrase)) {
+            backup.delete()
+            temporary.delete()
+            return
+        }
+
+        // If a previous run installed a bad/incomplete encrypted file, restore its source copy.
+        if (backup.exists()) {
+            check(database.delete()) { "Unable to remove an incomplete encrypted database." }
+            check(backup.renameTo(database)) { "Unable to restore the original local database." }
+        }
+
+        check(temporary.delete() || !temporary.exists()) {
+            "Unable to clear a previous incomplete database migration."
+        }
+
+        exportPlaintextDatabase(database, temporary, passphrase)
+
+        check(isHealthyEncryptedDatabase(temporary, passphrase)) {
+            temporary.delete()
+            "Encrypted database failed its integrity check; the original data was preserved."
+        }
+
+        check(database.renameTo(backup)) {
+            temporary.delete()
+            "Unable to preserve the original database before installing the encrypted copy."
+        }
+        if (!temporary.renameTo(database)) {
+            backup.renameTo(database)
+            temporary.delete()
+            error("Unable to install the encrypted database; the original database was restored.")
+        }
+
+        if (!isHealthyEncryptedDatabase(database, passphrase)) {
+            database.delete()
+            backup.renameTo(database)
+            error("Encrypted database verification failed; the original database was restored.")
+        }
+
+        // Only now is it safe to discard the plaintext source.
+        check(backup.delete()) {
+            "The encrypted database is ready, but the temporary plaintext backup could not be removed."
+        }
+        File(database.path + "-wal").delete()
+        File(database.path + "-shm").delete()
+        File(database.path + "-journal").delete()
+    }
+
+    private fun exportPlaintextDatabase(sourceFile: File, encryptedFile: File, passphrase: ByteArray) {
+        val source = SQLiteDatabase.openOrCreateDatabase(
+            sourceFile,
+            ByteArray(0),
+            null,
+            null,
+            null
+        )
+        try {
+            val schemaVersion = source.version
+            val keyLiteral = "x'${passphrase.toHex()}'"
+            val escapedPath = encryptedFile.absolutePath.replace("'", "''")
+            source.rawExecSQL(
+                "ATTACH DATABASE '$escapedPath' AS $ENCRYPTED_ALIAS KEY \"$keyLiteral\""
+            )
+            try {
+                source.rawExecSQL("SELECT sqlcipher_export('$ENCRYPTED_ALIAS')")
+                source.rawExecSQL("PRAGMA $ENCRYPTED_ALIAS.user_version = $schemaVersion")
+            } finally {
+                source.rawExecSQL("DETACH DATABASE $ENCRYPTED_ALIAS")
+            }
+        } finally {
+            source.close()
+        }
+    }
+
+    private fun isHealthyEncryptedDatabase(file: File, passphrase: ByteArray): Boolean {
+        if (!file.exists() || file.length() == 0L) return false
+        val database = try {
+            SQLiteDatabase.openOrCreateDatabase(file, passphrase, null, null, null)
+        } catch (_: Exception) {
+            return false
+        }
+
+        return try {
+            database.rawQuery("PRAGMA integrity_check", null).use { cursor: Cursor ->
+                cursor.moveToFirst() && cursor.getString(0) == "ok"
+            }
+        } catch (_: Exception) {
+            false
+        } finally {
+            database.close()
+        }
+    }
+
+    private fun ByteArray.toHex(): String = buildString(size * 2) {
+        for (byte in this@toHex) {
+            val value = byte.toInt() and 0xff
+            append(HEX_DIGITS[value ushr 4])
+            append(HEX_DIGITS[value and 0x0f])
+        }
+    }
+}

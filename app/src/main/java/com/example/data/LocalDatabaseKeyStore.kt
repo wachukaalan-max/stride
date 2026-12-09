@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import java.io.File
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -16,7 +17,8 @@ import javax.crypto.spec.GCMParameterSpec
  * when an encrypted database may already exist.
  */
 internal class LocalDatabaseKeyStore(context: Context) {
-    private val preferences = context.applicationContext.getSharedPreferences(
+    private val appContext = context.applicationContext
+    private val preferences = appContext.getSharedPreferences(
         PREFERENCES_NAME,
         Context.MODE_PRIVATE
     )
@@ -41,8 +43,11 @@ internal class LocalDatabaseKeyStore(context: Context) {
             return toHex(rawKey).toByteArray(Charsets.UTF_8).also { rawKey.fill(0) }
         }
 
-        check(!hasExistingDatabaseKeyAlias()) {
-            "Local database key metadata is missing; refusing to replace the database key."
+        if (hasExistingDatabaseKeyAlias()) {
+            check(!hasLocalDatabaseFiles()) {
+                "Local database key metadata is missing; refusing to replace the database key."
+            }
+            KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.deleteEntry(KEY_ALIAS)
         }
 
         val wrappingKey = loadWrappingKey(createIfMissing = true)
@@ -57,6 +62,7 @@ internal class LocalDatabaseKeyStore(context: Context) {
             .commit()
         if (!saved) {
             passphrase.fill(0)
+            preferences.edit().remove(WRAPPED_KEY).remove(WRAPPING_IV).commit()
             runCatching {
                 KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.deleteEntry(KEY_ALIAS)
             }
@@ -90,6 +96,13 @@ internal class LocalDatabaseKeyStore(context: Context) {
         return keyStore.containsAlias(KEY_ALIAS)
     }
 
+    private fun hasLocalDatabaseFiles(): Boolean {
+        val database = appContext.getDatabasePath(DATABASE_NAME)
+        return database.exists() ||
+            File(database.parentFile, "$DATABASE_NAME.plaintext-backup").exists() ||
+            File(database.parentFile, "$DATABASE_NAME.encrypted-tmp").exists()
+    }
+
     private fun toHex(bytes: ByteArray): String {
         val digits = "0123456789abcdef"
         val result = StringBuilder(bytes.size * 2)
@@ -108,6 +121,7 @@ internal class LocalDatabaseKeyStore(context: Context) {
 
     private companion object {
         const val PREFERENCES_NAME = "stride_local_database_key"
+        const val DATABASE_NAME = "stride_local_vault.db"
         const val WRAPPED_KEY = "wrapped_database_passphrase"
         const val WRAPPING_IV = "database_passphrase_iv"
         const val KEY_ALIAS = "stride.local.database.key.v1"

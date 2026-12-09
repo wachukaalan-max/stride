@@ -1,0 +1,6 @@
+{
+  "name": "Stride",
+  "description": "STRIDE — 2027 Personal Life OS for net worth, budgets, living goals, habits, and Gemini intelligence.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

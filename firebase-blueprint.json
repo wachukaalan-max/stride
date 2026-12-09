@@ -1,0 +1,205 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User preferences, currency configuration, and onboarding state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated Firebase UID" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "baseCurrency": { "type": "string", "enum": ["KES", "USD", "GBP", "JPY", "ZAR"] },
+        "displayCurrency": { "type": "string", "enum": ["KES", "USD", "GBP", "JPY", "ZAR"] },
+        "hideBalances": { "type": "boolean" },
+        "graphStyle": { "type": "string", "enum": ["gradient_spline", "wave_overlap", "multi_glow", "stacked_capsule", "radial_rings", "neon_zigzag"] },
+        "timeframe": { "type": "string", "enum": ["1W", "1M", "3M", "1Y"] },
+        "onboardingCompleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "displayName", "baseCurrency", "displayCurrency", "hideBalances", "graphStyle", "timeframe", "onboardingCompleted", "createdAt", "updatedAt"]
+    },
+    "FinancialAccount": {
+      "title": "FinancialAccount",
+      "description": "Liquid wallet, bank, investment, or cash account.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "accountType": { "type": "string", "enum": ["Mobile Money", "Bank Account", "Investment", "Cash"] },
+        "balanceCents": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "accountType", "balanceCents", "createdAt", "updatedAt"]
+    },
+    "AssetItem": {
+      "title": "AssetItem",
+      "description": "Non-liquid or physical asset contributing to net worth.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "valueCents": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "category", "valueCents", "createdAt", "updatedAt"]
+    },
+    "LiabilityItem": {
+      "title": "LiabilityItem",
+      "description": "Debt or liability deducted from net worth.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "balanceCents": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "category", "balanceCents", "createdAt", "updatedAt"]
+    },
+    "BudgetCategory": {
+      "title": "BudgetCategory",
+      "description": "Monthly spending cap per expense category.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "category": { "type": "string" },
+        "limitCents": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "limitCents", "createdAt", "updatedAt"]
+    },
+    "MoneyTransaction": {
+      "title": "MoneyTransaction",
+      "description": "Income, expense, or savings transfer transaction.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "amountCents": { "type": "integer" },
+        "txType": { "type": "string", "enum": ["income", "expense", "savings"] },
+        "category": { "type": "string" },
+        "accountId": { "type": "string" },
+        "dateIso": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "amountCents", "txType", "category", "accountId", "dateIso", "createdAt", "updatedAt"]
+    },
+    "LivingGoal": {
+      "title": "LivingGoal",
+      "description": "2027 living goal with parallel plans, subplans, and tasks.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "priority": { "type": "string", "enum": ["High", "Medium", "Low"] },
+        "deadlineIso": { "type": "string" },
+        "targetValue": { "type": "integer" },
+        "currentValue": { "type": "integer" },
+        "expectedValue": { "type": "integer" },
+        "numericUnit": { "type": "boolean" },
+        "unitLabel": { "type": "string" },
+        "status": { "type": "string", "enum": ["Active", "Completed", "Paused"] },
+        "plans": { "type": "array" },
+        "history": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "description", "category", "priority", "deadlineIso", "targetValue", "currentValue", "expectedValue", "numericUnit", "unitLabel", "status", "plans", "history", "createdAt", "updatedAt"]
+    },
+    "HabitItem": {
+      "title": "HabitItem",
+      "description": "Daily habit with routine and completion date log.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "routine": { "type": "string", "enum": ["Morning", "Evening", "Anytime"] },
+        "streak": { "type": "integer" },
+        "completedDates": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "routine", "streak", "completedDates", "createdAt", "updatedAt"]
+    },
+    "NetWorthPoint": {
+      "title": "NetWorthPoint",
+      "description": "Historical net worth curve point.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "label": { "type": "string" },
+        "assetsCents": { "type": "integer" },
+        "liabilitiesCents": { "type": "integer" },
+        "netWorthCents": { "type": "integer" },
+        "orderIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "label", "assetsCents", "liabilitiesCents", "netWorthCents", "orderIndex", "createdAt", "updatedAt"]
+    },
+    "AiMessageRecord": {
+      "title": "AiMessageRecord",
+      "description": "Persisted Gemini advisor chat turn.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "text": { "type": "string" },
+        "usedSearch": { "type": "boolean" },
+        "usedDeepThinking": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "text", "usedSearch", "usedDeepThinking", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and preferences"
+    },
+    "/users/{userId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/FinancialAccount" },
+      "description": "User liquid financial accounts"
+    },
+    "/users/{userId}/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/AssetItem" },
+      "description": "User tracked assets"
+    },
+    "/users/{userId}/liabilities/{liabilityId}": {
+      "schema": { "$ref": "#/entities/LiabilityItem" },
+      "description": "User tracked liabilities"
+    },
+    "/users/{userId}/budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/BudgetCategory" },
+      "description": "User monthly category budgets"
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/MoneyTransaction" },
+      "description": "User financial transactions"
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/LivingGoal" },
+      "description": "User 2027 living goals"
+    },
+    "/users/{userId}/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/HabitItem" },
+      "description": "User daily habits"
+    },
+    "/users/{userId}/netWorthHistory/{pointId}": {
+      "schema": { "$ref": "#/entities/NetWorthPoint" },
+      "description": "User net worth history timeline"
+    },
+    "/users/{userId}/aiMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/AiMessageRecord" },
+      "description": "User AI advisor conversation history"
+    }
+  }
+}

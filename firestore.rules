@@ -1,0 +1,302 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCurrency(c) {
+      return c is string && c in ['KES', 'USD', 'GBP', 'JPY', 'ZAR'];
+    }
+
+    function isValidGraphStyle(s) {
+      return s is string && s in [
+        'gradient_spline', 'wave_overlap', 'multi_glow',
+        'stacked_capsule', 'radial_rings', 'neon_zigzag'
+      ];
+    }
+
+    function isValidTimeframe(t) {
+      return t is string && t in ['1W', '1M', '3M', '1Y'];
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+             isValidCurrency(data.baseCurrency) &&
+             isValidCurrency(data.displayCurrency) &&
+             data.hideBalances is bool &&
+             isValidGraphStyle(data.graphStyle) &&
+             isValidTimeframe(data.timeframe) &&
+             data.onboardingCompleted is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAccount(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.accountType is string && data.accountType in ['Mobile Money', 'Bank Account', 'Investment', 'Cash'] &&
+             data.balanceCents is int && data.balanceCents >= -100000000000 && data.balanceCents <= 100000000000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAsset(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.valueCents is int && data.valueCents >= 0 && data.valueCents <= 100000000000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLiability(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.balanceCents is int && data.balanceCents >= 0 && data.balanceCents <= 100000000000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBudget(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.limitCents is int && data.limitCents > 0 && data.limitCents <= 100000000000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTransaction(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.amountCents is int && data.amountCents > 0 && data.amountCents <= 100000000000 &&
+             data.txType is string && data.txType in ['income', 'expense', 'savings'] &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.accountId is string && data.accountId.size() >= 1 && data.accountId.size() <= 128 &&
+             data.dateIso is string && data.dateIso.size() >= 8 && data.dateIso.size() <= 20 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidGoal(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.description is string && data.description.size() <= 500 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.priority is string && data.priority in ['High', 'Medium', 'Low'] &&
+             data.deadlineIso is string && data.deadlineIso.size() >= 8 && data.deadlineIso.size() <= 20 &&
+             data.targetValue is int && data.targetValue > 0 && data.targetValue <= 100000000000 &&
+             data.currentValue is int && data.currentValue >= 0 && data.currentValue <= 100000000000 &&
+             data.expectedValue is int && data.expectedValue >= 0 && data.expectedValue <= 100000000000 &&
+             data.numericUnit is bool &&
+             data.unitLabel is string && data.unitLabel.size() <= 16 &&
+             data.status is string && data.status in ['Active', 'Completed', 'Paused'] &&
+             data.plans is list && data.plans.size() <= 20 &&
+             data.history is list && data.history.size() <= 50 && (data.history.size() == 0 || data.history[0] is string) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidHabit(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.routine is string && data.routine in ['Morning', 'Evening', 'Anytime'] &&
+             data.streak is int && data.streak >= 0 && data.streak <= 10000 &&
+             data.completedDates is list && data.completedDates.size() <= 90 && (data.completedDates.size() == 0 || data.completedDates[0] is string) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidNetWorthPoint(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.label is string && data.label.size() >= 1 && data.label.size() <= 20 &&
+             data.assetsCents is int && data.assetsCents >= 0 && data.assetsCents <= 100000000000 &&
+             data.liabilitiesCents is int && data.liabilitiesCents >= 0 && data.liabilitiesCents <= 100000000000 &&
+             data.netWorthCents is int && data.netWorthCents >= -100000000000 && data.netWorthCents <= 100000000000 &&
+             data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 10000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAiMessage(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.role is string && data.role in ['user', 'assistant'] &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 12000 &&
+             data.usedSearch is bool &&
+             data.usedDeepThinking is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) && isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'baseCurrency', 'displayCurrency', 'hideBalances', 'graphStyle', 'timeframe', 'onboardingCompleted', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'baseCurrency', 'displayCurrency', 'hideBalances', 'graphStyle', 'timeframe', 'onboardingCompleted', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) && isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'baseCurrency', 'displayCurrency', 'hideBalances', 'graphStyle', 'timeframe', 'onboardingCompleted', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /accounts/{accountId} {
+        allow get: if isOwner(userId) && isValidId(accountId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(accountId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'accountType', 'balanceCents', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'accountType', 'balanceCents', 'createdAt', 'updatedAt']) &&
+                         isValidAccount(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(accountId) &&
+                         isValidAccount(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'accountType', 'balanceCents', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(accountId);
+      }
+
+      match /assets/{assetId} {
+        allow get: if isOwner(userId) && isValidId(assetId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(assetId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'category', 'valueCents', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'category', 'valueCents', 'createdAt', 'updatedAt']) &&
+                         isValidAsset(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(assetId) &&
+                         isValidAsset(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'valueCents', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(assetId);
+      }
+
+      match /liabilities/{liabilityId} {
+        allow get: if isOwner(userId) && isValidId(liabilityId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(liabilityId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'category', 'balanceCents', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'category', 'balanceCents', 'createdAt', 'updatedAt']) &&
+                         isValidLiability(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(liabilityId) &&
+                         isValidLiability(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'balanceCents', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(liabilityId);
+      }
+
+      match /budgets/{budgetId} {
+        allow get: if isOwner(userId) && isValidId(budgetId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(budgetId) &&
+                         incoming().keys().hasAll(['userId', 'category', 'limitCents', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'category', 'limitCents', 'createdAt', 'updatedAt']) &&
+                         isValidBudget(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(budgetId) &&
+                         isValidBudget(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['category', 'limitCents', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(budgetId);
+      }
+
+      match /transactions/{transactionId} {
+        allow get: if isOwner(userId) && isValidId(transactionId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(transactionId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'amountCents', 'txType', 'category', 'accountId', 'dateIso', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'amountCents', 'txType', 'category', 'accountId', 'dateIso', 'createdAt', 'updatedAt']) &&
+                         isValidTransaction(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(transactionId) &&
+                         isValidTransaction(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amountCents', 'txType', 'category', 'accountId', 'dateIso', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(transactionId);
+      }
+
+      match /goals/{goalId} {
+        allow get: if isOwner(userId) && isValidId(goalId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(goalId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'description', 'category', 'priority', 'deadlineIso', 'targetValue', 'currentValue', 'expectedValue', 'numericUnit', 'unitLabel', 'status', 'plans', 'history', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'description', 'category', 'priority', 'deadlineIso', 'targetValue', 'currentValue', 'expectedValue', 'numericUnit', 'unitLabel', 'status', 'plans', 'history', 'createdAt', 'updatedAt']) &&
+                         isValidGoal(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(goalId) &&
+                         isValidGoal(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'priority', 'deadlineIso', 'targetValue', 'currentValue', 'expectedValue', 'numericUnit', 'unitLabel', 'status', 'plans', 'history', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(goalId);
+      }
+
+      match /habits/{habitId} {
+        allow get: if isOwner(userId) && isValidId(habitId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(habitId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'routine', 'streak', 'completedDates', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'routine', 'streak', 'completedDates', 'createdAt', 'updatedAt']) &&
+                         isValidHabit(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(habitId) &&
+                         isValidHabit(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'routine', 'streak', 'completedDates', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(habitId);
+      }
+
+      match /netWorthHistory/{pointId} {
+        allow get: if isOwner(userId) && isValidId(pointId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(pointId) &&
+                         incoming().keys().hasAll(['userId', 'label', 'assetsCents', 'liabilitiesCents', 'netWorthCents', 'orderIndex', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'label', 'assetsCents', 'liabilitiesCents', 'netWorthCents', 'orderIndex', 'createdAt', 'updatedAt']) &&
+                         isValidNetWorthPoint(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(pointId) &&
+                         isValidNetWorthPoint(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['label', 'assetsCents', 'liabilitiesCents', 'netWorthCents', 'orderIndex', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(pointId);
+      }
+
+      match /aiMessages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(messageId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(messageId) &&
+                         incoming().keys().hasAll(['userId', 'role', 'text', 'usedSearch', 'usedDeepThinking', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'role', 'text', 'usedSearch', 'usedDeepThinking', 'createdAt']) &&
+                         isValidAiMessage(incoming(), userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(messageId);
+      }
+    }
+  }
+}

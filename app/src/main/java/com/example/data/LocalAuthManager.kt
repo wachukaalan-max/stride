@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Base64
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -32,6 +34,9 @@ class LocalAuthManager(private val context: Context) {
     private val keyRecoveryQuestion = stringPreferencesKey("recovery_question")
     private val keyRecoveryAnswerHash = stringPreferencesKey("recovery_answer_hash")
     private val keyRecoveryCodeHash = stringPreferencesKey("recovery_code_hash")
+    private val keyFailedAttempts = intPreferencesKey("failed_attempts")
+    private val keyLockoutUntilMs = longPreferencesKey("lockout_until_ms")
+    private val keyLockoutLevel = intPreferencesKey("lockout_level")
 
     val vaultMetadataFlow: Flow<LocalVaultMetadata> = context.localAuthStore.data.map { prefs ->
         LocalVaultMetadata(
@@ -89,9 +94,14 @@ class LocalAuthManager(private val context: Context) {
         if (prefs[keyHasVault] != true) {
             return Result.failure(IllegalStateException("No local vault found on this device."))
         }
+        val lockoutRemaining = lockoutRemainingMs()
+        if (lockoutRemaining > 0L) {
+            return Result.failure(IllegalStateException("Too many incorrect attempts. Try again in ${((lockoutRemaining + 999) / 1000)} seconds."))
+        }
         val salt = prefs[keySalt].orEmpty()
         val expectedHash = prefs[keyPinHash].orEmpty()
         if (LocalSecretHasher.verify(salt, pin.trim(), expectedHash)) {
+            clearFailedAttempts()
             // Upgrade legacy SHA-256 vaults only after the user proves knowledge of the PIN.
             if (LocalSecretHasher.isLegacy(expectedHash)) {
                 context.localAuthStore.edit { editPrefs ->
@@ -102,7 +112,13 @@ class LocalAuthManager(private val context: Context) {
             _unlockedUid.value = uid
             return Result.success(uid)
         }
-        return Result.failure(IllegalArgumentException("Incorrect PIN. Try again or use PIN Recovery."))
+        val remainingAfterFailure = recordFailedAttempt()
+        val message = if (remainingAfterFailure > 0L) {
+            "Too many incorrect attempts. Try again in ${((remainingAfterFailure + 999) / 1000)} seconds."
+        } else {
+            "Incorrect PIN. Try again or use PIN Recovery."
+        }
+        return Result.failure(IllegalArgumentException(message))
     }
 
     suspend fun recoverAndResetPin(
@@ -117,6 +133,10 @@ class LocalAuthManager(private val context: Context) {
         if (prefs[keyHasVault] != true) {
             return Result.failure(IllegalStateException("No local vault configured."))
         }
+        val lockoutRemaining = lockoutRemainingMs()
+        if (lockoutRemaining > 0L) {
+            return Result.failure(IllegalStateException("Too many incorrect attempts. Try again in ${((lockoutRemaining + 999) / 1000)} seconds."))
+        }
         val salt = prefs[keySalt].orEmpty()
         val inputNormalized = recoveryAnswerOrCode.trim()
         val storedAnswerHash = prefs[keyRecoveryAnswerHash].orEmpty()
@@ -127,9 +147,16 @@ class LocalAuthManager(private val context: Context) {
         val matchesAnswer = LocalSecretHasher.verify(salt, normalizedAnswer, storedAnswerHash)
         val matchesCode = LocalSecretHasher.verify(salt, normalizedCode, storedCodeHash)
         if (!matchesAnswer && !matchesCode) {
-            return Result.failure(IllegalArgumentException("Recovery answer or backup code did not match."))
+            val remainingAfterFailure = recordFailedAttempt()
+            val message = if (remainingAfterFailure > 0L) {
+                "Too many incorrect attempts. Try again in ${((remainingAfterFailure + 999) / 1000)} seconds."
+            } else {
+                "Recovery answer or backup code did not match."
+            }
+            return Result.failure(IllegalArgumentException(message))
         }
 
+        clearFailedAttempts()
         val newPinHash = hashSecret(salt, cleanNewPin)
         context.localAuthStore.edit { editPrefs ->
             editPrefs[keyPinHash] = newPinHash
@@ -169,6 +196,36 @@ class LocalAuthManager(private val context: Context) {
     private fun hashSecret(saltB64: String, secret: String): String =
         LocalSecretHasher.hash(saltB64, secret)
 
+    private suspend fun lockoutRemainingMs(): Long {
+        val prefs = context.localAuthStore.data.first()
+        return ((prefs[keyLockoutUntilMs] ?: 0L) - System.currentTimeMillis()).coerceAtLeast(0L)
+    }
+
+    private suspend fun recordFailedAttempt(): Long {
+        val now = System.currentTimeMillis()
+        val updated = context.localAuthStore.edit { prefs ->
+            val attempts = (prefs[keyFailedAttempts] ?: 0) + 1
+            if (attempts >= MAX_FAILED_ATTEMPTS) {
+                val level = (prefs[keyLockoutLevel] ?: 0).coerceIn(0, MAX_LOCKOUT_LEVEL)
+                val durationMs = (BASE_LOCKOUT_MS * (1L shl level)).coerceAtMost(MAX_LOCKOUT_MS_CAP)
+                prefs[keyLockoutUntilMs] = now + durationMs
+                prefs[keyLockoutLevel] = (level + 1).coerceAtMost(MAX_LOCKOUT_LEVEL)
+                prefs[keyFailedAttempts] = 0
+            } else {
+                prefs[keyFailedAttempts] = attempts
+            }
+        }
+        return ((updated[keyLockoutUntilMs] ?: 0L) - now).coerceAtLeast(0L)
+    }
+
+    private suspend fun clearFailedAttempts() {
+        context.localAuthStore.edit { prefs ->
+            prefs[keyFailedAttempts] = 0
+            prefs[keyLockoutUntilMs] = 0L
+            prefs[keyLockoutLevel] = 0
+        }
+    }
+
     private fun generateRecoveryCode(): String {
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         val rnd = SecureRandom()
@@ -178,6 +235,11 @@ class LocalAuthManager(private val context: Context) {
     }
 
     companion object {
+        private const val MAX_FAILED_ATTEMPTS = 5
+        private const val BASE_LOCKOUT_MS = 30_000L
+        private const val MAX_LOCKOUT_MS_CAP = 15 * 60_000L
+        private const val MAX_LOCKOUT_LEVEL = 4
+
         const val DEMO_UID = "demo_stride_2027"
         const val DEMO_EMAIL = "demo@stride.os"
         const val DEMO_PIN = "2027"

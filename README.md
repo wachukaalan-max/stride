@@ -38,9 +38,9 @@ Keep UI composables focused on presentation. Put business rules and persistence 
 Stride can contain sensitive financial and personal information. Before shipping a production build:
 
 - Never ship demo PINs, recovery codes, API keys, or credentials in source code or user-facing error messages.
-- Protect locally stored authentication material with Android Keystore-backed cryptography and a deliberately slow password/PIN derivation function; do not rely on a fast general-purpose hash for PIN verification.
-- Apply retry throttling and a clear recovery flow to local authentication.
-- Review Android backup and data-extraction rules so secrets and private financial records are not copied to unintended destinations.
+- Local PIN and recovery hashes use versioned PBKDF2 derivation, with legacy SHA-256 verification retained for transparent upgrade after successful PIN entry. Add Android Keystore protection for encryption keys before treating local storage as encrypted at rest.
+- Local PIN and recovery attempts are throttled with escalating lockout delays. Keep recovery codes private and out of logs or support messages.
+- Android Auto Backup is disabled, and backup/data-transfer rules exclude private app data. Revisit this only alongside a reviewed, explicit export-and-restore design.
 - Enforce Firebase Authentication and Firestore Security Rules on the server. Client-side checks are not an authorization boundary.
 - Avoid logging transaction contents, authentication material, receipt data, or AI prompts containing personal information.
 - Treat SMS and receipt parsing as untrusted input. Show users a review step before saving imported transactions and prevent duplicate imports.

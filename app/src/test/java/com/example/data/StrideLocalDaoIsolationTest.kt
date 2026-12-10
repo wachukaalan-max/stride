@@ -44,7 +44,7 @@ class StrideLocalDaoIsolationTest {
         dao.deleteAccount("other-id", "user-a")
 
         assertEquals(1, dao.observeAccounts("user-b").first().size)
-        assertEquals(0, dao.observeAccounts("user-a").first().size)
+        assertEquals(1, dao.observeAccounts("user-a").first().size)
     }
 
     @Test

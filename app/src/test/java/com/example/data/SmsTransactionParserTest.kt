@@ -23,14 +23,14 @@ class SmsTransactionParserTest {
     }
 
     @Test
-    fun identifiesIncomingSalaryAsIncome() {
+    fun identifiesIncomingClientPayoutAsGeneralIncome() {
         val sms = SmsTransactionParser.sampleSmsAlerts.first { it.id == "mpesa_salary" }.body
 
         val parsed = SmsTransactionParser.parseSingle(sms)
 
         assertNotNull(parsed)
         assertEquals("income", parsed?.txType)
-        assertEquals("Salary", parsed?.category)
+        assertEquals("General", parsed?.category)
         assertEquals(35000.0, parsed?.amountMajor ?: 0.0, 0.001)
     }
 

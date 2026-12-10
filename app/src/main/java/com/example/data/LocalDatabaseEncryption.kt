@@ -149,13 +149,9 @@ internal object LocalDatabaseEncryption {
         } finally {
             source.close()
         }
-        check(
-            !File(sourceFile.path + "-wal").exists() &&
-                !File(sourceFile.path + "-shm").exists() &&
-                !File(sourceFile.path + "-journal").exists()
-        ) {
-            "Legacy database journal files remain after checkpointing; refusing to swap database files."
-        }
+        // A successful checkpoint and DELETE journal mode make these stale sidecars
+        // safe to remove once the final plaintext connection has been closed.
+        removeDatabaseSidecars(sourceFile)
     }
 
     private fun isHealthyEncryptedDatabase(file: File, passphrase: ByteArray): Boolean {

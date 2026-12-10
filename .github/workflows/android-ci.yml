@@ -74,4 +74,6 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
+          disable-animations: true
           script: ./gradlew connectedDebugAndroidTest --no-daemon

@@ -88,7 +88,6 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.R
 import com.example.data.LocalAuthManager
 import com.example.data.LocalVaultMetadata
 import com.example.data.WallpaperPreferenceStore
@@ -116,6 +115,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
+private fun googleWebClientIdOrNull(context: Context): String? {
+    // Firebase generates this resource from google-services.json. Resolve it dynamically so
+    // local-vault builds and CI can compile without shipping Firebase project configuration.
+    val resourceId = context.resources.getIdentifier(
+        "default_web_client_id",
+        "string",
+        context.packageName
+    )
+    if (resourceId == 0) return null
+    return context.getString(resourceId).takeIf(String::isNotBlank)
+}
+
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { auth ->
         trySend(auth.currentUser)
@@ -135,9 +146,8 @@ fun attemptAutoSignIn(
         onAuthSuccess()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = googleWebClientIdOrNull(context)
+    if (clientId == null) {
         onUnauthenticated()
         return
     }
@@ -173,10 +183,9 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+    val clientId = googleWebClientIdOrNull(context)
+    if (clientId == null) {
+        onAuthError("Google Sign-In isn't configured for this build.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()

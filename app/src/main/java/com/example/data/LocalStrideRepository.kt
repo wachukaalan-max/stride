@@ -320,7 +320,7 @@ class LocalStrideRepository(
     }
 
     override suspend fun deleteAccount(accountId: String): Result<Unit> = runCatching {
-        dao.deleteAccount(accountId)
+        dao.deleteAccount(accountId, localUserId)
     }
 
     override suspend fun addAsset(name: String, category: String, valueCents: Long): Result<Unit> = runCatching {
@@ -339,7 +339,7 @@ class LocalStrideRepository(
     }
 
     override suspend fun deleteAsset(assetId: String): Result<Unit> = runCatching {
-        dao.deleteAsset(assetId)
+        dao.deleteAsset(assetId, localUserId)
     }
 
     override suspend fun addLiability(name: String, category: String, balanceCents: Long): Result<Unit> = runCatching {
@@ -358,16 +358,18 @@ class LocalStrideRepository(
     }
 
     override suspend fun deleteLiability(liabilityId: String): Result<Unit> = runCatching {
-        dao.deleteLiability(liabilityId)
+        dao.deleteLiability(liabilityId, localUserId)
     }
 
     override suspend fun upsertBudget(existingBudgetId: String?, category: String, limitCents: Long): Result<Unit> = runCatching {
         val cleanCategory = category.trim().take(40)
         require(cleanCategory.isNotEmpty()) { "Category is required" }
         require(limitCents > 0L) { "Budget limit must be positive" }
+        val ownedBudgetId = existingBudgetId
+            ?.takeIf { it.isNotBlank() && dao.getBudgetById(it, localUserId) != null }
         dao.upsertBudget(
             LocalBudgetEntity(
-                id = existingBudgetId?.takeIf { it.isNotBlank() } ?: newId("bdg"),
+                id = ownedBudgetId ?: newId("bdg"),
                 userId = localUserId,
                 category = cleanCategory,
                 limitCents = limitCents
@@ -404,7 +406,7 @@ class LocalStrideRepository(
                 )
             )
             if (account != null && account.id.isNotBlank()) {
-                val current = dao.getAccountById(account.id)
+                val current = dao.getAccountById(account.id, localUserId)
                 if (current != null) {
                     val delta = when (txType) {
                         "income" -> amountCents
@@ -416,7 +418,7 @@ class LocalStrideRepository(
                 }
             }
             if (txType == "savings" && destinationAccount != null && destinationAccount.id.isNotBlank() && destinationAccount.id != account?.id) {
-                val dest = dao.getAccountById(destinationAccount.id)
+                val dest = dao.getAccountById(destinationAccount.id, localUserId)
                 if (dest != null) {
                     dao.upsertAccount(dest.copy(balanceCents = dest.balanceCents + amountCents))
                 }
@@ -509,6 +511,7 @@ class LocalStrideRepository(
     }
 
     override suspend fun updateGoal(goal: LivingGoal): Result<Unit> = runCatching {
+        require(dao.getGoalById(goal.id, localUserId) != null) { "Goal not found for this user." }
         dao.upsertGoal(
             LocalGoalEntity(
                 id = goal.id,
@@ -531,7 +534,7 @@ class LocalStrideRepository(
     }
 
     override suspend fun deleteGoal(goalId: String): Result<Unit> = runCatching {
-        dao.deleteGoal(goalId)
+        dao.deleteGoal(goalId, localUserId)
     }
 
     override suspend fun addHabit(title: String, routine: String): Result<Unit> = runCatching {
@@ -551,11 +554,15 @@ class LocalStrideRepository(
     }
 
     override suspend fun toggleHabitForDate(habit: HabitItem, dateIso: String): Result<Unit> = runCatching {
-        val wasDone = dateIso in habit.completedDates
+        val ownedHabit = requireNotNull(dao.getHabitById(habit.id, localUserId)) {
+            "Habit not found for this user."
+        }
+        val existingDates = decodeStringList(ownedHabit.completedDatesJson)
+        val wasDone = dateIso in existingDates
         val updatedDates = if (wasDone) {
-            habit.completedDates.filterNot { it == dateIso }
+            existingDates.filterNot { it == dateIso }
         } else {
-            (habit.completedDates + dateIso).distinct().sorted().takeLast(90)
+            (existingDates + dateIso).distinct().sorted().takeLast(90)
         }
         val todayIso = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
         val updatedStreak = com.example.model.HabitAnalyticsCalculator.computeConsecutiveStreak(updatedDates, todayIso)
@@ -563,8 +570,8 @@ class LocalStrideRepository(
             LocalHabitEntity(
                 id = habit.id,
                 userId = localUserId,
-                title = habit.title,
-                routine = habit.routine,
+                title = ownedHabit.title,
+                routine = ownedHabit.routine,
                 streak = updatedStreak,
                 completedDatesJson = encodeStringList(updatedDates)
             )
@@ -572,7 +579,7 @@ class LocalStrideRepository(
     }
 
     override suspend fun deleteHabit(habitId: String): Result<Unit> = runCatching {
-        dao.deleteHabit(habitId)
+        dao.deleteHabit(habitId, localUserId)
     }
 
     override suspend fun saveAiMessage(
@@ -598,7 +605,7 @@ class LocalStrideRepository(
 
     override suspend fun clearAiHistory(messageIds: List<String>): Result<Unit> = runCatching {
         if (messageIds.isNotEmpty()) {
-            dao.deleteAiMessagesByIds(messageIds)
+            dao.deleteAiMessagesByIds(messageIds, localUserId)
         }
     }
 

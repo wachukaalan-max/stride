@@ -19,6 +19,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -55,6 +57,9 @@ import com.example.viewmodel.StrideAiViewModel
 import com.example.viewmodel.StrideMainViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -125,15 +130,64 @@ private fun AuthenticatedStrideHost(
 ) {
     val appContext = LocalContext.current.applicationContext
 
-    val dataRepo: StrideDataRepository = remember(appContext, isLocalVaultMode, uid) {
-        if (isLocalVaultMode) {
-            LocalStrideRepository(
-                db = StrideLocalDatabase.getInstance(appContext),
-                localUserId = uid
+    val retryCounter = remember(appContext, isLocalVaultMode, uid) { mutableIntStateOf(0) }
+    val dataRepoResult by produceState<Result<StrideDataRepository>?>(
+        null,
+        appContext,
+        isLocalVaultMode,
+        uid,
+        retryCounter.intValue
+    ) {
+        value = try {
+            Result.success(
+                withContext(Dispatchers.IO) {
+                    if (isLocalVaultMode) {
+                        LocalStrideRepository(
+                            db = StrideLocalDatabase.getInstance(appContext),
+                            localUserId = uid
+                        )
+                    } else {
+                        StrideFirestoreRepository(appContext)
+                    }
+                }
             )
-        } else {
-            StrideFirestoreRepository(appContext)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
         }
+    }
+
+    val dataRepo = dataRepoResult?.getOrNull()
+    if (dataRepo == null) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            AmoledWavesBackground()
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (dataRepoResult == null) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(34.dp),
+                        color = StrideColors.StrideEmerald,
+                        strokeWidth = 3.dp
+                    )
+                    Text(
+                        text = if (isLocalVaultMode) "Opening secure phone vault..." else "Preparing your account...",
+                        color = StrideColors.TextSecondary
+                    )
+                } else {
+                    Text(
+                        text = "Your data has not been deleted. We could not open it safely.",
+                        color = StrideColors.TextSecondary
+                    )
+                    Button(onClick = { retryCounter.intValue++ }) {
+                        Text("Try again")
+                    }
+                }
+            }
+        }
+        return
     }
     val fxRepo = remember(appContext) { FxRateRepository(appContext) }
     val savingsAutomationStore = remember(appContext, uid) {

@@ -5,7 +5,7 @@ Stride is an Android application built with Kotlin and Jetpack Compose. Its feat
 ## Development setup
 
 1. Open the project in the latest stable Android Studio version that supports the Android Gradle Plugin configured in this repository.
-2. Use JDK 17 to run Gradle; the Android module currently targets Java 11 bytecode.
+2. Use JDK 21 to run Gradle (the version used by CI); the Android module currently targets Java 11 bytecode.
 3. Provide the Firebase configuration required by your environment. The Google Services Gradle plugin is configured to warn when its configuration file is absent, but Firebase-backed features will not work correctly without a valid project configuration.
 4. Keep local secrets in the ignored `.env` file. Use `.env.example` to document required variable names without committing secret values.
 5. Sync Gradle, then build and run the `:app` configuration on an Android device or emulator.

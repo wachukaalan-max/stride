@@ -77,3 +77,5 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
           disable-animations: true
           script: ./gradlew connectedDebugAndroidTest --no-daemon
+        env:
+          ANDROID_I_WANT_MY_TCG: 'yes'
